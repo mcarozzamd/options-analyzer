@@ -1,5 +1,5 @@
 /* Options Analyzer service worker — cache the app shell for offline use. */
-const CACHE = "options-analyzer-v2";
+const CACHE = "options-analyzer-v3";
 const ASSETS = [
   "./",
   "./index.html",
