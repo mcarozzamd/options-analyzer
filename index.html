@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0C1520" id="theme-color-meta">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Options Analyzer">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="Option risk profile analyzer — today, an evaluation date, and P/L at first expiration. European Black-Scholes approximation; no live quotes. Analysis tool only, not trade advice.">
+  <title>Options Analyzer</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <img class="brand-icon" src="./icons/apple-touch-icon.png" alt="" width="36" height="36">
+      <div>
+        <h1>Options Analyzer</h1>
+        <p class="asof" id="asof"></p>
+      </div>
+    </div>
+    <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">Theme</button>
+  </header>
+
+  <main class="wrap">
+    <aside class="callout info" role="note">
+      <strong>Not trade advice.</strong>
+      Analysis tool for education and what-if work. Pricing is a European Black-Scholes approximation (no dividends). No live market data — enter spot, IV, and fills yourself. Clock = now; expirations settle 4:00 PM America/New_York.
+    </aside>
+
+    <section class="card" id="market-section">
+      <h2>Market</h2>
+      <div class="grid-2" id="market-grid">
+        <label>Ticker <input id="ticker" type="text" autocomplete="off" spellcheck="false"></label>
+        <label>Underlying price <input id="spot" type="number" inputmode="decimal" step="0.01"></label>
+        <label>Risk-free rate % <input id="rate" type="number" inputmode="decimal" step="0.1"></label>
+        <label>Global IV % <input id="globalIv" type="number" inputmode="decimal" step="0.1"></label>
+        <label>Chart range ±% <input id="rangePct" type="number" inputmode="decimal" step="1"></label>
+        <label>Screenshot preset
+          <select id="preset"></select>
+        </label>
+      </div>
+      <div class="toolbar">
+        <button type="button" id="imply-iv" class="btn primary">Implied IV from entry</button>
+        <label class="shift-label">IV shift (vol pts)
+          <input id="ivShiftRange" type="range" min="-30" max="30" step="0.5">
+        </label>
+        <label class="shift-num">IV shift <input id="ivShift" type="number" inputmode="decimal" step="0.5"></label>
+      </div>
+      <div id="skew" class="skew"></div>
+      <p class="note" id="preset-note"></p>
+    </section>
+
+    <section class="card" id="legs-section">
+      <div class="section-head">
+        <h2 id="legs-heading">Legs</h2>
+        <button type="button" id="add-leg" class="btn primary">Add leg</button>
+      </div>
+      <p class="note">Quantity is contracts (×100 shares). Optional per-leg IV% overrides global; IV shift adds to every leg. Blue curve = P/L at earliest expiration (4pm ET); longer legs marked with Black-Scholes at that instant.</p>
+      <div id="legs-editor"></div>
+      <p class="status" id="status" hidden></p>
+    </section>
+
+    <section class="card" id="chart-section">
+      <h2>Risk profile</h2>
+      <div class="eval-row">
+        <label class="eval-label" id="eval-label"></label>
+        <input id="evalFrac" type="range" min="0" max="1000" value="1000">
+        <span id="eval-stamp" class="eval-stamp"></span>
+      </div>
+      <div id="chart" class="chart-wrap"></div>
+      <p class="note" id="hover-readout">Hover or tap the chart for a crosshair readout.</p>
+    </section>
+
+    <section class="card" id="summary-section">
+      <h2>Summary</h2>
+      <dl class="props" id="summary-props"></dl>
+      <hr class="divider">
+      <p class="note" id="prob-intro"></p>
+      <div id="prob-bar"></div>
+    </section>
+
+    <section class="card" id="scenario-section">
+      <h2>P/L at eval date</h2>
+      <p class="note">Position P/L at the evaluation-date mark, spot shocks around the current underlying.</p>
+      <div class="table-wrap">
+        <table class="data" id="scenario-table">
+          <thead>
+            <tr><th>Shock</th><th class="num">Spot</th><th class="num">P/L</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" id="greeks-section">
+      <h2>Per-leg Greeks (now)</h2>
+      <div class="table-wrap">
+        <table class="data compact" id="greeks-table">
+          <thead>
+            <tr>
+              <th>Leg</th>
+              <th class="num">Mid</th>
+              <th class="num">IV%</th>
+              <th class="num">Delta</th>
+              <th class="num">Gamma</th>
+              <th class="num">Theta/d</th>
+              <th class="num">Vega</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" id="export-section">
+      <h2>Export / import</h2>
+      <p class="note">Positions live in this page while you work. Paste JSON here to save or restore a book of legs (up to 8).</p>
+      <div class="toolbar">
+        <button type="button" id="export-json" class="btn primary">Export JSON</button>
+        <button type="button" id="import-json" class="btn">Import JSON</button>
+      </div>
+      <textarea id="jsonBox" rows="8" spellcheck="false" placeholder='{"ticker":"TSLA","spot":362,"rate":4,"globalIv":55,"rangePct":25,"legs":[...]}'></textarea>
+    </section>
+
+    <section class="card" id="limits-section">
+      <h2>Limits</h2>
+      <p class="note">European Black-Scholes (no early exercise, no dividend yield). No live quotes. Expirations at 4:00 PM ET. Unlimited max loss only when net short calls remain (net call qty &lt; 0); downside always bounded at S=0. P(PROFIT) sums lognormal probability over profitable first-expiration intervals — an estimate, not a forecast. Entry below intrinsic cannot imply a positive IV.</p>
+    </section>
+
+    <p class="install-hint" id="install-hint" hidden>
+      On iPhone: open this page in Safari, tap Share, then <strong>Add to Home Screen</strong>.
+    </p>
+  </main>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

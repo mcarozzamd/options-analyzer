@@ -1,0 +1,31 @@
+{
+  "name": "Options Analyzer",
+  "short_name": "Options Analyzer",
+  "description": "Option risk profile analyzer — today, an evaluation date, and P/L at first expiration. European Black-Scholes approximation; no live quotes.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0C1520",
+  "theme_color": "#0C1520",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
