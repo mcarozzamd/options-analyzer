@@ -10,6 +10,9 @@ const PRESET_OPTIONS = [
   { value: "tslacal20", label: "THEORETICAL TSLA Dec/Feb 445C calendar" },
   { value: "tslacalatm", label: "THEORETICAL TSLA Dec/Feb 370C ATM calendar" },
   { value: "tsladiag", label: "THEORETICAL TSLA Feb 370C / Dec 445C diagonal" },
+  { value: "tsla410jan", label: "THEORETICAL TSLA Dec11/Jan15 410C calendar" },
+  { value: "tsla410feb", label: "THEORETICAL TSLA Dec11/Feb19 410C calendar" },
+  { value: "tsla370jan", label: "THEORETICAL TSLA Dec11/Jan15 370C ATM calendar" },
   { value: "theta8", label: "4 · Theta 8-leg what-if 340–370" },
   { value: "theta2", label: "5 · Theta 340/350 only (Schwab check)" },
   { value: "vertical", label: "1 · Vertical 350/370 Nov13" },
@@ -19,7 +22,7 @@ const PRESET_OPTIONS = [
 ];
 
 const PRESET_NOTE =
-  "Live IRA (default) is the Fri Nov 6 book: Dec4/Jan15 calendars 340×30, 350×35, 360×35, 370×30 with market marks and IVs implied at spot 359.34. IREN Dec/Feb 30C calendar is a look-only 50-lot from the Tue Nov 10 2026 ~7:07 AM CT ticket: mid debit 1.47 ($7,350), IVs implied from last prints 0.80 / 2.35 at spot 20.97 (r=4%, no dividend); long entry 2.27 so the net matches the mid limit. IREN Jan27 20C / Dec26 30C diagonal is a look-only 50-lot from the Tue Nov 10 2026 ~7:40 AM CT ticket: mid debit 3.87 ($19,350), IVs implied from last prints (Dec 30C 0.80, Jan 20C 4.70) at spot 20.63; long entry 4.67 so the net matches the mid limit. Theta 8-leg / 340/350 presets keep the prior what-if at spot 340.98. THEORETICAL TSLA presets are look-only CBOE delayed marks from Tue Nov 10 2026 8:00 AM CT at premarket spot 371.41 (r=4%, no dividend); entries use mid when within 10% of CBOE theo, otherwise theo, with IVs implied from those entries. Sized near $20k: 20-lot Dec/Feb 445C calendar debit 9.59 ($19,189); 13-lot Dec/Feb 370C ATM calendar debit 15.30 ($19,890); 5-lot Feb 370C / Dec 445C diagonal debit 35.82 ($17,910). Not a live ticket. Older presets: vertical debit 6.13; single calendar debit 9.35. Use Implied IV from entry / IV-shift to stress vol.";
+  "Live IRA (default) is the Fri Nov 6 book: Dec4/Jan15 calendars 340×30, 350×35, 360×35, 370×30 with market marks and IVs implied at spot 359.34. IREN Dec/Feb 30C calendar is a look-only 50-lot from the Tue Nov 10 2026 ~7:07 AM CT ticket: mid debit 1.47 ($7,350), IVs implied from last prints 0.80 / 2.35 at spot 20.97 (r=4%, no dividend); long entry 2.27 so the net matches the mid limit. IREN Jan27 20C / Dec26 30C diagonal is a look-only 50-lot from the Tue Nov 10 2026 ~7:40 AM CT ticket: mid debit 3.87 ($19,350), IVs implied from last prints (Dec 30C 0.80, Jan 20C 4.70) at spot 20.63; long entry 4.67 so the net matches the mid limit. Theta 8-leg / 340/350 presets keep the prior what-if at spot 340.98. THEORETICAL TSLA presets are look-only CBOE delayed marks from Tue Nov 10 2026 8:00 AM CT at premarket spot 371.41 (r=4%, no dividend); entries use mid when within 10% of CBOE theo, otherwise theo, with IVs implied from those entries. Sized near $20k: 20-lot Dec/Feb 445C calendar debit 9.59 ($19,189); 13-lot Dec/Feb 370C ATM calendar debit 15.30 ($19,890); 5-lot Feb 370C / Dec 445C diagonal debit 35.82 ($17,910). Later THEORETICAL TSLA calendars use CBOE delayed marks from Tue Nov 10 2026 8:25 AM CT at premarket spot 371.42: 27-lot Dec11/Jan15 410C (30/60, 10% OTM, before earnings) debit 7.38 ($19,926); 12-lot Dec11/Feb19 410C (30/90, brackets earnings) debit 15.51 ($18,606); 22-lot Dec11/Jan15 370C ATM (30/60, before earnings) debit 8.82 ($19,415). Not a live ticket. Older presets: vertical debit 6.13; single calendar debit 9.35. Use Implied IV from entry / IV-shift to stress vol.";
 
 function uid() {
   return Math.random().toString(36).slice(2, 10);
@@ -277,6 +280,7 @@ function blankLeg() {
 
 function presetSpot(id) {
   if (id === "tslacal20" || id === "tslacalatm" || id === "tsladiag") return "371.41";
+  if (id === "tsla410jan" || id === "tsla410feb" || id === "tsla370jan") return "371.42";
   if (id === "irendiag") return "20.63";
   if (id === "iren") return "20.97";
   if (id === "live") return "359.34";
@@ -362,6 +366,30 @@ function presetLegs(id) {
     return [
       { id: uid(), side: "buy", qty: 5, right: "call", strike: 370, expiration: "2027-02-19", entry: 38.73, iv: "46.47" },
       { id: uid(), side: "sell", qty: 5, right: "call", strike: 445, expiration: "2026-12-18", entry: 2.91, iv: "43.66" },
+    ];
+  }
+  if (id === "tsla410jan") {
+    // THEORETICAL look-only. CBOE delayed marks Tue Nov 10 2026 8:25 AM CT, spot 371.42.
+    // 27-lot Dec11/Jan15 410C calendar (30/60, 10.4% OTM, both legs before earnings). Debit 7.38 ($19,926).
+    return [
+      { id: uid(), side: "buy", qty: 27, right: "call", strike: 410, expiration: "2027-01-15", entry: 13.8, iv: "42.54" },
+      { id: uid(), side: "sell", qty: 27, right: "call", strike: 410, expiration: "2026-12-11", entry: 6.42, iv: "43.24" },
+    ];
+  }
+  if (id === "tsla410feb") {
+    // THEORETICAL look-only. CBOE delayed marks Tue Nov 10 2026 8:25 AM CT, spot 371.42.
+    // 12-lot Dec11/Feb19 410C calendar (30/90, brackets est. earnings). Debit 15.51 ($18,606).
+    return [
+      { id: uid(), side: "buy", qty: 12, right: "call", strike: 410, expiration: "2027-02-19", entry: 21.93, iv: "44.78" },
+      { id: uid(), side: "sell", qty: 12, right: "call", strike: 410, expiration: "2026-12-11", entry: 6.42, iv: "43.24" },
+    ];
+  }
+  if (id === "tsla370jan") {
+    // THEORETICAL look-only. CBOE delayed marks Tue Nov 10 2026 8:25 AM CT, spot 371.42.
+    // 22-lot Dec11/Jan15 370C ATM calendar (30/60, before earnings) — daily theta / delta-reset core. Debit 8.82 ($19,415).
+    return [
+      { id: uid(), side: "buy", qty: 22, right: "call", strike: 370, expiration: "2027-01-15", entry: 30.17, iv: "44.79" },
+      { id: uid(), side: "sell", qty: 22, right: "call", strike: 370, expiration: "2026-12-11", entry: 21.35, iv: "46.26" },
     ];
   }
   if (id === "theta8") {
@@ -962,6 +990,9 @@ function applyPreset(id) {
   if (id === "tslacal20") { state.rangePct = "60"; state.globalIv = "44"; }
   if (id === "tslacalatm") { state.rangePct = "40"; state.globalIv = "46"; }
   if (id === "tsladiag") { state.rangePct = "50"; state.globalIv = "46"; }
+  if (id === "tsla410jan") { state.rangePct = "40"; state.globalIv = "43"; }
+  if (id === "tsla410feb") { state.rangePct = "40"; state.globalIv = "45"; }
+  if (id === "tsla370jan") { state.rangePct = "30"; state.globalIv = "45"; }
   if (id === "live") state.globalIv = "40";
   state.evalFrac = 1;
   state.ivShift = "0";
