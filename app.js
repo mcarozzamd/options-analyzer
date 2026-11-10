@@ -6,6 +6,7 @@ const YEAR_MS = MS_DAY * 365;
 const PRESET_OPTIONS = [
   { value: "live", label: "0 · Live IRA calendars (Nov 6)" },
   { value: "iren", label: "IREN Dec/Feb 30C calendar" },
+  { value: "irendiag", label: "IREN Jan27 20C / Dec26 30C diagonal" },
   { value: "theta8", label: "4 · Theta 8-leg what-if 340–370" },
   { value: "theta2", label: "5 · Theta 340/350 only (Schwab check)" },
   { value: "vertical", label: "1 · Vertical 350/370 Nov13" },
@@ -15,7 +16,7 @@ const PRESET_OPTIONS = [
 ];
 
 const PRESET_NOTE =
-  "Live IRA (default) is the Fri Nov 6 book: Dec4/Jan15 calendars 340×30, 350×35, 360×35, 370×30 with market marks and IVs implied at spot 359.34. IREN Dec/Feb 30C calendar is a look-only 50-lot from the Tue Nov 10 2026 ~7:07 AM CT ticket: mid debit 1.47 ($7,350), IVs implied from last prints 0.80 / 2.35 at spot 20.97 (r=4%, no dividend); long entry 2.27 so the net matches the mid limit. Theta 8-leg / 340/350 presets keep the prior what-if at spot 340.98. Older presets: vertical debit 6.13; single calendar debit 9.35. Use Implied IV from entry / IV-shift to stress vol.";
+  "Live IRA (default) is the Fri Nov 6 book: Dec4/Jan15 calendars 340×30, 350×35, 360×35, 370×30 with market marks and IVs implied at spot 359.34. IREN Dec/Feb 30C calendar is a look-only 50-lot from the Tue Nov 10 2026 ~7:07 AM CT ticket: mid debit 1.47 ($7,350), IVs implied from last prints 0.80 / 2.35 at spot 20.97 (r=4%, no dividend); long entry 2.27 so the net matches the mid limit. IREN Jan27 20C / Dec26 30C diagonal is a look-only 50-lot from the Tue Nov 10 2026 ~7:40 AM CT ticket: mid debit 3.87 ($19,350), IVs implied from last prints (Dec 30C 0.80, Jan 20C 4.70) at spot 20.63; long entry 4.67 so the net matches the mid limit. Theta 8-leg / 340/350 presets keep the prior what-if at spot 340.98. Older presets: vertical debit 6.13; single calendar debit 9.35. Use Implied IV from entry / IV-shift to stress vol.";
 
 function uid() {
   return Math.random().toString(36).slice(2, 10);
@@ -272,6 +273,7 @@ function blankLeg() {
 }
 
 function presetSpot(id) {
+  if (id === "irendiag") return "20.63";
   if (id === "iren") return "20.97";
   if (id === "live") return "359.34";
   if (id === "theta8" || id === "theta2") return "340.98";
@@ -280,7 +282,7 @@ function presetSpot(id) {
 }
 
 function presetTicker(id) {
-  if (id === "iren") return "IREN";
+  if (id === "iren" || id === "irendiag") return "IREN";
   if (id === "blank") return null;
   return "TSLA";
 }
@@ -323,6 +325,15 @@ function presetLegs(id) {
     return [
       { id: uid(), side: "buy", qty: 50, right: "call", strike: 30, expiration: "2027-02-19", entry: 2.27, iv: "109.07" },
       { id: uid(), side: "sell", qty: 50, right: "call", strike: 30, expiration: "2026-12-18", entry: 0.80, iv: "112.74" },
+    ];
+  }
+  if (id === "irendiag") {
+    // Schwab ticket Tue Nov 10 2026 ~7:40 AM CT. Mid debit 3.87 ($19,350).
+    // IVs implied from last prints (Dec 30C 0.80, Jan 20C 4.70) at spot 20.63, r=4%, no dividend.
+    // Long entry 4.67 = last short 0.80 + mid debit 3.87 so the net matches the limit.
+    return [
+      { id: uid(), side: "buy", qty: 50, right: "call", strike: 20, expiration: "2027-01-15", entry: 4.67, iv: "126.50" },
+      { id: uid(), side: "sell", qty: 50, right: "call", strike: 30, expiration: "2026-12-18", entry: 0.80, iv: "116.49" },
     ];
   }
   if (id === "theta8") {
@@ -919,6 +930,7 @@ function applyPreset(id) {
   if (tkr != null) state.ticker = tkr;
   if (id === "live" || id === "theta8" || id === "theta2") state.rangePct = "30";
   if (id === "iren") { state.rangePct = "130"; state.globalIv = "109"; }
+  if (id === "irendiag") { state.rangePct = "130"; state.globalIv = "126"; }
   if (id === "live") state.globalIv = "40";
   state.evalFrac = 1;
   state.ivShift = "0";

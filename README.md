@@ -8,7 +8,7 @@ This is a public, client-side tool. There is no account, no server, and no live 
 
 ## Presets
 
-The Screenshot preset menu includes the Live IRA TSLA calendars (Nov 6, 2026 book), the IREN Dec/Feb 30-call calendar (look-only, Nov 10, 2026 ticket), and the older theta / vertical / calendar examples. Those entries are strikes, quantities, entry prices, and implied vols only.
+The Screenshot preset menu includes the Live IRA TSLA calendars (Nov 6, 2026 book), the IREN Dec/Feb 30-call calendar and the IREN Jan 20C / Dec 30C diagonal (look-only, Nov 10, 2026 tickets), and the older theta / vertical / calendar examples. Those entries are strikes, quantities, entry prices, and implied vols only.
 
 ## Usage
 
