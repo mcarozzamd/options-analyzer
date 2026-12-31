@@ -1,9 +1,12 @@
-/* Options Analyzer service worker — cache the app shell for offline use. */
-const CACHE = "options-analyzer-v4";
+/* Options & Plan service worker — cache the app shell for offline use. */
+const CACHE = "options-plan-v5";
 const ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
+  "./marketdata.js",
+  "./crypto-store.js",
+  "./family-plan.js",
   "./app.js",
   "./manifest.json",
   "./icons/apple-touch-icon.png",

@@ -1,31 +1,34 @@
-/* Options Analyzer — standalone port of the Page analyzer. Same math, same presets. */
+/* Options & Plan — Unified Options Lab + Private Local Family Plan PWA.
+ * Zero private household data or API keys are stored in this public code.
+ */
 "use strict";
 
 const MS_DAY = 86400000;
 const YEAR_MS = MS_DAY * 365;
+const TAB_KEY = "op_active_tab_v1";
+const STRATEGIES_KEY = "op_saved_strategies_v1";
+
 const PRESET_OPTIONS = [
-  { value: "live", label: "0 · Live IRA calendars (Nov 6)" },
-  { value: "iren", label: "IREN Dec/Feb 30C calendar" },
-  { value: "irendiag", label: "IREN Jan27 20C / Dec26 30C diagonal" },
-  { value: "tslacal20", label: "THEORETICAL TSLA Dec/Feb 445C calendar" },
-  { value: "tslacalatm", label: "THEORETICAL TSLA Dec/Feb 370C ATM calendar" },
-  { value: "tsladiag", label: "THEORETICAL TSLA Feb 370C / Dec 445C diagonal" },
-  { value: "tsla410jan", label: "THEORETICAL TSLA Dec11/Jan15 410C calendar" },
-  { value: "tsla410feb", label: "THEORETICAL TSLA Dec11/Feb19 410C calendar" },
-  { value: "tsla370jan", label: "THEORETICAL TSLA Dec11/Jan15 370C ATM calendar" },
-  { value: "theta8", label: "4 · Theta 8-leg what-if 340–370" },
-  { value: "theta2", label: "5 · Theta 340/350 only (Schwab check)" },
-  { value: "vertical", label: "1 · Vertical 350/370 Nov13" },
-  { value: "calendar", label: "2 · Calendar 350 Dec4/Jan15" },
-  { value: "combined", label: "3 · Combined (4 legs)" },
-  { value: "blank", label: "Blank leg" },
+  { value: "sample-calendar", label: "Sample · 90/60 Call Calendar (Demo)" },
+  { value: "sample-vertical", label: "Sample · Bull Call Vertical (Demo)" },
+  { value: "sample-putcredit", label: "Sample · Put Credit Spread (Demo)" },
+  { value: "sample-diagonal", label: "Sample · Call Diagonal Spread (Demo)" },
+  { value: "blank", label: "Blank leg (start from scratch)" },
 ];
 
 const PRESET_NOTE =
-  "Live IRA (default) is the Fri Nov 6 book: Dec4/Jan15 calendars 340×30, 350×35, 360×35, 370×30 with market marks and IVs implied at spot 359.34. IREN Dec/Feb 30C calendar is a look-only 50-lot from the Tue Nov 10 2026 ~7:07 AM CT ticket: mid debit 1.47 ($7,350), IVs implied from last prints 0.80 / 2.35 at spot 20.97 (r=4%, no dividend); long entry 2.27 so the net matches the mid limit. IREN Jan27 20C / Dec26 30C diagonal is a look-only 50-lot from the Tue Nov 10 2026 ~7:40 AM CT ticket: mid debit 3.87 ($19,350), IVs implied from last prints (Dec 30C 0.80, Jan 20C 4.70) at spot 20.63; long entry 4.67 so the net matches the mid limit. Theta 8-leg / 340/350 presets keep the prior what-if at spot 340.98. THEORETICAL TSLA presets are look-only CBOE delayed marks from Tue Nov 10 2026 8:00 AM CT at premarket spot 371.41 (r=4%, no dividend); entries use mid when within 10% of CBOE theo, otherwise theo, with IVs implied from those entries. Sized near $20k: 20-lot Dec/Feb 445C calendar debit 9.59 ($19,189); 13-lot Dec/Feb 370C ATM calendar debit 15.30 ($19,890); 5-lot Feb 370C / Dec 445C diagonal debit 35.82 ($17,910). Later THEORETICAL TSLA calendars use CBOE delayed marks from Tue Nov 10 2026 8:25 AM CT at premarket spot 371.42: 27-lot Dec11/Jan15 410C (30/60, 10% OTM, before earnings) debit 7.38 ($19,926); 12-lot Dec11/Feb19 410C (30/90, brackets earnings) debit 15.51 ($18,606); 22-lot Dec11/Jan15 370C ATM (30/60, before earnings) debit 8.82 ($19,415). Not a live ticket. Older presets: vertical debit 6.13; single calendar debit 9.35. Use Implied IV from entry / IV-shift to stress vol.";
+  "Generic educational demo presets (illustrative $100 underlying). Enter any ticker, expiration, and strike, then tap Fetch to pull live/delayed MarketData.app quotes, IV, and Greeks — or type your own fills offline.";
 
 function uid() {
   return Math.random().toString(36).slice(2, 10);
+}
+
+function futureDateYMD(daysAhead) {
+  const dt = new Date(Date.now() + daysAhead * MS_DAY);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(dt.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 /** Hours ET is behind UTC on calendar date (EDT=4, EST=5). */
@@ -102,17 +105,17 @@ function normPdf(x) {
   return Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
 }
 
-/** European Black-Scholes. Theta $/calendar-day; vega $ per 1 vol point. */
+/** European Black-Scholes. Theta $/calendar-day; vega & rho $ per 1 pt. */
 function blackScholes(S, K, T, r, sigma, isCall) {
   if (!(S > 0) || !(K > 0) || !(sigma >= 0) || !Number.isFinite(T)) {
-    return { price: 0, delta: 0, gamma: 0, theta: 0, vega: 0 };
+    return { price: 0, delta: 0, gamma: 0, theta: 0, vega: 0, rho: 0 };
   }
   if (T <= 1e-10 || sigma < 1e-8) {
     const intrinsic = isCall ? Math.max(S - K, 0) : Math.max(K - S, 0);
     let delta = 0;
     if (isCall) delta = S > K ? 1 : S < K ? 0 : 0.5;
     else delta = S < K ? -1 : S > K ? 0 : -0.5;
-    return { price: intrinsic, delta, gamma: 0, theta: 0, vega: 0 };
+    return { price: intrinsic, delta, gamma: 0, theta: 0, vega: 0, rho: 0 };
   }
   const sqrtT = Math.sqrt(T);
   const d1 = (Math.log(S / K) + (r + 0.5 * sigma * sigma) * T) / (sigma * sqrtT);
@@ -128,7 +131,10 @@ function blackScholes(S, K, T, r, sigma, isCall) {
   const theta = isCall
     ? (-(S * normPdf(d1) * sigma) / (2 * sqrtT) - r * K * disc * normCdf(d2)) / 365
     : (-(S * normPdf(d1) * sigma) / (2 * sqrtT) + r * K * disc * normCdf(-d2)) / 365;
-  return { price, delta, gamma, theta, vega };
+  const rho = isCall
+    ? (K * T * disc * normCdf(d2)) / 100
+    : (-K * T * disc * normCdf(-d2)) / 100;
+  return { price, delta, gamma, theta, vega, rho };
 }
 
 function implyVol(S, K, T, r, isCall, target) {
@@ -245,19 +251,32 @@ function findBreakevens(xs, ys) {
 }
 
 function money(n) {
-  const abs = Math.abs(n);
-  const core = abs.toLocaleString("en-US", {
-    maximumFractionDigits: 0,
-    minimumFractionDigits: 0,
-  });
-  if (n < 0) return `(\$${core})`;
-  if (n > 0) return `\$${core}`;
+  const abs = Math.abs(Number(n) || 0);
+  const core = abs.toLocaleString("en-US", { maximumFractionDigits: 0, minimumFractionDigits: 0 });
+  if (n < 0) return `($${core})`;
+  if (n > 0) return `$${core}`;
   return "$0";
+}
+
+function moneyExact(n) {
+  const v = Number(n) || 0;
+  const abs = Math.abs(v);
+  const core = abs.toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+  return v < 0 ? `-$${core}` : `$${core}`;
+}
+
+function moneyCompact(n) {
+  const v = Number(n) || 0;
+  const abs = Math.abs(v);
+  const sign = v < 0 ? "-" : "";
+  if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(2)}M`;
+  if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(0)}k`;
+  return `${sign}$${abs.toFixed(0)}`;
 }
 
 function moneySigned(n) {
   const sign = n > 0 ? "+" : n < 0 ? "−" : "";
-  return `${sign}\$${Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+  return `${sign}$${Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
 function fmtNum(n, d) {
@@ -271,180 +290,81 @@ function blankLeg() {
     side: "buy",
     qty: 1,
     right: "call",
-    strike: 350,
-    expiration: "2026-11-13",
-    entry: 1,
+    strike: 100,
+    expiration: futureDateYMD(60),
+    entry: 5.0,
     iv: "",
+    quote: null,
   };
 }
 
 function presetSpot(id) {
-  if (id === "tslacal20" || id === "tslacalatm" || id === "tsladiag") return "371.41";
-  if (id === "tsla410jan" || id === "tsla410feb" || id === "tsla370jan") return "371.42";
-  if (id === "irendiag") return "20.63";
-  if (id === "iren") return "20.97";
-  if (id === "live") return "359.34";
-  if (id === "theta8" || id === "theta2") return "340.98";
-  if (id === "vertical" || id === "calendar" || id === "combined") return "362";
-  return null;
+  if (id === "blank") return null;
+  return "100";
 }
 
 function presetTicker(id) {
-  if (id === "iren" || id === "irendiag") return "IREN";
   if (id === "blank") return null;
-  return "TSLA";
+  return "DEMO";
 }
 
 function presetLegs(id) {
+  const d30 = futureDateYMD(30);
+  const d60 = futureDateYMD(60);
+  const d90 = futureDateYMD(90);
   if (id === "blank") return [blankLeg()];
-  if (id === "vertical") {
+  if (id === "sample-vertical") {
     return [
-      { id: uid(), side: "buy", qty: 10, right: "call", strike: 350, expiration: "2026-11-13", entry: 9.73, iv: "" },
-      { id: uid(), side: "sell", qty: 10, right: "call", strike: 370, expiration: "2026-11-13", entry: 3.6, iv: "" },
+      { id: uid(), side: "buy", qty: 1, right: "call", strike: 100, expiration: d60, entry: 6.2, iv: "35", quote: null },
+      { id: uid(), side: "sell", qty: 1, right: "call", strike: 110, expiration: d60, entry: 2.4, iv: "35", quote: null },
     ];
   }
-  if (id === "calendar") {
+  if (id === "sample-putcredit") {
     return [
-      { id: uid(), side: "buy", qty: 10, right: "call", strike: 350, expiration: "2027-01-15", entry: 27.1, iv: "" },
-      { id: uid(), side: "sell", qty: 10, right: "call", strike: 350, expiration: "2026-12-04", entry: 17.75, iv: "" },
+      { id: uid(), side: "sell", qty: 1, right: "put", strike: 95, expiration: d30, entry: 2.3, iv: "38", quote: null },
+      { id: uid(), side: "buy", qty: 1, right: "put", strike: 85, expiration: d30, entry: 0.7, iv: "40", quote: null },
     ];
   }
-  if (id === "theta2") {
+  if (id === "sample-diagonal") {
     return [
-      { id: uid(), side: "sell", qty: 30, right: "call", strike: 340, expiration: "2026-12-04", entry: 22.6, iv: "56.4" },
-      { id: uid(), side: "sell", qty: 30, right: "call", strike: 350, expiration: "2026-12-04", entry: 17.625, iv: "55.1" },
-      { id: uid(), side: "buy", qty: 30, right: "call", strike: 340, expiration: "2027-01-15", entry: 32.075, iv: "50.8" },
-      { id: uid(), side: "buy", qty: 30, right: "call", strike: 350, expiration: "2027-01-15", entry: 27.075, iv: "49.8" },
+      { id: uid(), side: "buy", qty: 1, right: "call", strike: 95, expiration: d90, entry: 10.6, iv: "34", quote: null },
+      { id: uid(), side: "sell", qty: 1, right: "call", strike: 105, expiration: d30, entry: 2.2, iv: "36", quote: null },
     ];
   }
-  if (id === "live") {
-    return [
-      { id: uid(), side: "sell", qty: 30, right: "call", strike: 340, expiration: "2026-12-04", entry: 30.57, iv: "48.16" },
-      { id: uid(), side: "sell", qty: 35, right: "call", strike: 350, expiration: "2026-12-04", entry: 20.83, iv: "38.34" },
-      { id: uid(), side: "sell", qty: 35, right: "call", strike: 360, expiration: "2026-12-04", entry: 15.59, iv: "38.59" },
-      { id: uid(), side: "sell", qty: 30, right: "call", strike: 370, expiration: "2026-12-04", entry: 10.81, iv: "37.40" },
-      { id: uid(), side: "buy", qty: 30, right: "call", strike: 340, expiration: "2027-01-15", entry: 40.23, iv: "45.86" },
-      { id: uid(), side: "buy", qty: 35, right: "call", strike: 350, expiration: "2027-01-15", entry: 30.78, iv: "39.36" },
-      { id: uid(), side: "buy", qty: 35, right: "call", strike: 360, expiration: "2027-01-15", entry: 25.58, iv: "39.16" },
-      { id: uid(), side: "buy", qty: 30, right: "call", strike: 370, expiration: "2027-01-15", entry: 20.28, iv: "37.79" },
-    ];
-  }
-  if (id === "iren") {
-    return [
-      { id: uid(), side: "buy", qty: 50, right: "call", strike: 30, expiration: "2027-02-19", entry: 2.27, iv: "109.07" },
-      { id: uid(), side: "sell", qty: 50, right: "call", strike: 30, expiration: "2026-12-18", entry: 0.80, iv: "112.74" },
-    ];
-  }
-  if (id === "irendiag") {
-    // Schwab ticket Tue Nov 10 2026 ~7:40 AM CT. Mid debit 3.87 ($19,350).
-    // IVs implied from last prints (Dec 30C 0.80, Jan 20C 4.70) at spot 20.63, r=4%, no dividend.
-    // Long entry 4.67 = last short 0.80 + mid debit 3.87 so the net matches the limit.
-    return [
-      { id: uid(), side: "buy", qty: 50, right: "call", strike: 20, expiration: "2027-01-15", entry: 4.67, iv: "126.50" },
-      { id: uid(), side: "sell", qty: 50, right: "call", strike: 30, expiration: "2026-12-18", entry: 0.80, iv: "116.49" },
-    ];
-  }
-  if (id === "tslacal20") {
-    // THEORETICAL look-only. CBOE delayed marks Tue Nov 10 2026 8:00 AM CT, spot 371.41.
-    // 20-lot Dec/Feb 445C calendar, mid/theo entries, IVs implied from entry. Debit 9.59 ($19,189).
-    return [
-      { id: uid(), side: "buy", qty: 20, right: "call", strike: 445, expiration: "2027-02-19", entry: 12.5, iv: "43.80" },
-      { id: uid(), side: "sell", qty: 20, right: "call", strike: 445, expiration: "2026-12-18", entry: 2.91, iv: "43.66" },
-    ];
-  }
-  if (id === "tslacalatm") {
-    // THEORETICAL look-only. CBOE delayed marks Tue Nov 10 2026 8:00 AM CT, spot 371.41.
-    // 13-lot Dec/Feb 370C ATM calendar. Debit 15.30 ($19,890).
-    return [
-      { id: uid(), side: "buy", qty: 13, right: "call", strike: 370, expiration: "2027-02-19", entry: 38.73, iv: "46.47" },
-      { id: uid(), side: "sell", qty: 13, right: "call", strike: 370, expiration: "2026-12-18", entry: 23.42, iv: "45.89" },
-    ];
-  }
-  if (id === "tsladiag") {
-    // THEORETICAL look-only. CBOE delayed marks Tue Nov 10 2026 8:00 AM CT, spot 371.41.
-    // 5-lot Feb 370C / Dec 445C diagonal. Debit 35.82 ($17,910).
-    return [
-      { id: uid(), side: "buy", qty: 5, right: "call", strike: 370, expiration: "2027-02-19", entry: 38.73, iv: "46.47" },
-      { id: uid(), side: "sell", qty: 5, right: "call", strike: 445, expiration: "2026-12-18", entry: 2.91, iv: "43.66" },
-    ];
-  }
-  if (id === "tsla410jan") {
-    // THEORETICAL look-only. CBOE delayed marks Tue Nov 10 2026 8:25 AM CT, spot 371.42.
-    // 27-lot Dec11/Jan15 410C calendar (30/60, 10.4% OTM, both legs before earnings). Debit 7.38 ($19,926).
-    return [
-      { id: uid(), side: "buy", qty: 27, right: "call", strike: 410, expiration: "2027-01-15", entry: 13.8, iv: "42.54" },
-      { id: uid(), side: "sell", qty: 27, right: "call", strike: 410, expiration: "2026-12-11", entry: 6.42, iv: "43.24" },
-    ];
-  }
-  if (id === "tsla410feb") {
-    // THEORETICAL look-only. CBOE delayed marks Tue Nov 10 2026 8:25 AM CT, spot 371.42.
-    // 12-lot Dec11/Feb19 410C calendar (30/90, brackets est. earnings). Debit 15.51 ($18,606).
-    return [
-      { id: uid(), side: "buy", qty: 12, right: "call", strike: 410, expiration: "2027-02-19", entry: 21.93, iv: "44.78" },
-      { id: uid(), side: "sell", qty: 12, right: "call", strike: 410, expiration: "2026-12-11", entry: 6.42, iv: "43.24" },
-    ];
-  }
-  if (id === "tsla370jan") {
-    // THEORETICAL look-only. CBOE delayed marks Tue Nov 10 2026 8:25 AM CT, spot 371.42.
-    // 22-lot Dec11/Jan15 370C ATM calendar (30/60, before earnings) — daily theta / delta-reset core. Debit 8.82 ($19,415).
-    return [
-      { id: uid(), side: "buy", qty: 22, right: "call", strike: 370, expiration: "2027-01-15", entry: 30.17, iv: "44.79" },
-      { id: uid(), side: "sell", qty: 22, right: "call", strike: 370, expiration: "2026-12-11", entry: 21.35, iv: "46.26" },
-    ];
-  }
-  if (id === "theta8") {
-    return [
-      { id: uid(), side: "sell", qty: 30, right: "call", strike: 340, expiration: "2026-12-04", entry: 22.6, iv: "56.4" },
-      { id: uid(), side: "sell", qty: 30, right: "call", strike: 350, expiration: "2026-12-04", entry: 17.625, iv: "55.1" },
-      { id: uid(), side: "sell", qty: 30, right: "call", strike: 360, expiration: "2026-12-04", entry: 13.45, iv: "53.9" },
-      { id: uid(), side: "sell", qty: 30, right: "call", strike: 370, expiration: "2026-12-04", entry: 10.05, iv: "53.0" },
-      { id: uid(), side: "buy", qty: 30, right: "call", strike: 340, expiration: "2027-01-15", entry: 32.075, iv: "50.8" },
-      { id: uid(), side: "buy", qty: 30, right: "call", strike: 350, expiration: "2027-01-15", entry: 27.075, iv: "49.8" },
-      { id: uid(), side: "buy", qty: 30, right: "call", strike: 360, expiration: "2027-01-15", entry: 22.575, iv: "48.9" },
-      { id: uid(), side: "buy", qty: 30, right: "call", strike: 370, expiration: "2027-01-15", entry: 18.775, iv: "48.4" },
-    ];
-  }
+  // default: sample-calendar
   return [
-    { id: uid(), side: "buy", qty: 10, right: "call", strike: 350, expiration: "2026-11-13", entry: 9.73, iv: "" },
-    { id: uid(), side: "sell", qty: 10, right: "call", strike: 370, expiration: "2026-11-13", entry: 3.6, iv: "" },
-    { id: uid(), side: "buy", qty: 10, right: "call", strike: 350, expiration: "2027-01-15", entry: 27.1, iv: "" },
-    { id: uid(), side: "sell", qty: 10, right: "call", strike: 350, expiration: "2026-12-04", entry: 17.75, iv: "" },
+    { id: uid(), side: "sell", qty: 1, right: "call", strike: 100, expiration: d60, entry: 5.9, iv: "36", quote: null },
+    { id: uid(), side: "buy", qty: 1, right: "call", strike: 100, expiration: d90, entry: 7.3, iv: "35", quote: null },
   ];
 }
 
-function probAbove(S, K, T, r, sig) {
-  if (!(S > 0) || !(K > 0) || !(sig > 0) || !(T > 0)) return K < S ? 1 : 0;
-  const d2 = (Math.log(S / K) + (r - 0.5 * sig * sig) * T) / (sig * Math.sqrt(T));
+function probAbove(spot, K, T, r, sig) {
+  if (K <= 0) return 1;
+  if (!(spot > 0) || !(T > 0) || !(sig > 0)) return spot > K ? 1 : 0;
+  const d2 = (Math.log(spot / K) + (r - 0.5 * sig * sig) * T) / (sig * Math.sqrt(T));
   return normCdf(d2);
 }
 
-function analyzeExtremes(legs, evalMs, r, globalIv, ivShiftPts) {
-  const strikes = legs.map((l) => Number(l.strike) || 0);
-  const maxK = Math.max(1, ...strikes);
-  const hi = Math.max(maxK * 5, maxK + 500);
-  const nCall = netCallQty(legs);
-  const unlimitedProfit = nCall > 0;
-  const unlimitedLoss = nCall < 0;
-  const xs = [];
-  const ys = [];
-  const steps = 800;
-  for (let i = 0; i <= steps; i++) {
-    const S = (hi * i) / steps;
-    xs.push(S);
-    ys.push(positionPL(legs, S, evalMs, r, globalIv, ivShiftPts));
+function analyzeExtremes(legs, expAt, r, globalIv, ivShiftPts) {
+  const strikes = legs.map((l) => Number(l.strike) || 0).filter((k) => k > 0);
+  const maxK = strikes.length ? Math.max(...strikes) : 100;
+  const hi = Math.max(maxK * 3, 200);
+  const n = 401;
+  const xsS = [];
+  const ysS = [];
+  let maxPnum = -Infinity;
+  let maxLnum = Infinity;
+  for (let i = 0; i < n; i++) {
+    const S = (hi * i) / (n - 1);
+    const pl = positionPL(legs, S, expAt, r, globalIv, ivShiftPts);
+    xsS.push(S);
+    ysS.push(pl);
+    if (pl > maxPnum) maxPnum = pl;
+    if (pl < maxLnum) maxLnum = pl;
   }
-  for (const k of strikes) {
-    for (let d = -20; d <= 20; d += 0.25) {
-      const S = Math.max(0, k + d);
-      xs.push(S);
-      ys.push(positionPL(legs, S, evalMs, r, globalIv, ivShiftPts));
-    }
-  }
-  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
-  const xsS = order.map((i) => xs[i]);
-  const ysS = order.map((i) => ys[i]);
-  const maxPnum = Math.max(...ysS);
-  const maxLnum = Math.min(...ysS);
+  const nc = netCallQty(legs);
+  const unlimitedProfit = nc > 0;
+  const unlimitedLoss = nc < 0;
   return {
     maxP: unlimitedProfit ? "unlimited" : money(maxPnum),
     maxL: unlimitedLoss ? "unlimited" : money(maxLnum),
@@ -467,10 +387,7 @@ function profitProbability(bes, sampleXs, sampleYs, spot, T, r, sig) {
     let best = Infinity;
     for (let j = 0; j < sampleXs.length; j++) {
       const dist = Math.abs(sampleXs[j] - mid);
-      if (dist < best) {
-        best = dist;
-        pl = sampleYs[j];
-      }
+      if (dist < best) { best = dist; pl = sampleYs[j]; }
     }
     if (pl <= 0) continue;
     let mass = 0;
@@ -487,21 +404,57 @@ function profitProbability(bes, sampleXs, sampleYs, spot, T, r, sig) {
   return { profitPct: profit * 100, lossPct: (1 - profit) * 100, intervals: labels.length ? labels.join(", ") : "none" };
 }
 
+/* ---------------- DOM helper ---------------- */
+
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === "class") n.className = v;
+      else if (k === "text") n.textContent = v;
+      else if (k.startsWith("on") && typeof v === "function") n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v === true ? "" : String(v));
+    }
+  }
+  for (const kid of kids) {
+    if (kid == null) continue;
+    n.appendChild(typeof kid === "string" ? document.createTextNode(kid) : kid);
+  }
+  return n;
+}
+
 /* ---------------- state ---------------- */
 
 const state = {
+  activeTab: "options",
   nowMs: Date.now(),
-  ticker: "TSLA",
-  spot: "359.34",
+  ticker: "DEMO",
+  spot: "100",
   rate: "4",
-  globalIv: "40",
-  rangePct: "30",
+  globalIv: "35",
+  rangePct: "25",
   ivShift: "0",
-  preset: "live",
-  legs: presetLegs("live"),
+  preset: "sample-calendar",
+  legs: presetLegs("sample-calendar"),
   evalFrac: 1,
   hoverIdx: null,
   status: "",
+  statusKind: "",
+  lastFetchUpdatedMs: null,
+  lastCreditsRemaining: null,
+};
+
+const fpState = {
+  snapshot: null,
+  target: 3000000,
+  annualReturn: 0.10,
+  monthlySavings: 5000,
+  horizonYears: 15,
+  inflationTaxDrag: 0.025,
+  includeCheckingAboveFloor: true,
+  includeIra: true,
+  hoverYearIdx: null,
 };
 
 function themeColors() {
@@ -515,12 +468,15 @@ function themeColors() {
     text2: cs.getPropertyValue("--text-2").trim(),
     border: cs.getPropertyValue("--border-subtle").trim(),
     danger: cs.getPropertyValue("--danger").trim(),
+    green: cs.getPropertyValue("--green").trim() || "#7dcea0",
     today: light ? "#1A1A1A" : "#F5F5F5",
     eval: "#E8B84A",
     exp: "#5B9FD4",
     font: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
   };
 }
+
+/* ---------------- Options Lab compute & render ---------------- */
 
 function compute() {
   const legs = state.legs;
@@ -578,24 +534,41 @@ function compute() {
     probs = profitProbability(beExp, extremes.xs, extremes.ys, spotN, T, rateN, volForProb);
   }
 
-  let delta = 0, gamma = 0, theta = 0, vega = 0;
+  let delta = 0, gamma = 0, theta = 0, vega = 0, rho = 0;
+  let hasLiveGreeks = false;
   const perLeg = [];
   for (const leg of legs) {
     const signed = legSignedQty(leg);
     const exp = expiryMs(leg.expiration);
     const T = Number.isFinite(exp) ? Math.max(0, yearsBetween(nowMs, exp)) : 0;
     const iv = effectiveIv(leg, ivN, ivShiftN);
-    const g = blackScholes(spotN, Number(leg.strike) || 0, T, rateN, iv, leg.right === "call");
+    const bs = blackScholes(spotN, Number(leg.strike) || 0, T, rateN, iv, leg.right === "call");
+    const useLive = Boolean(leg.quote && ivShiftN === 0 && leg.quote.delta != null);
+    if (useLive) hasLiveGreeks = true;
+    const g = {
+      price: useLive && leg.quote.mid != null ? leg.quote.mid : bs.price,
+      delta: useLive && leg.quote.delta != null ? leg.quote.delta : bs.delta,
+      gamma: useLive && leg.quote.gamma != null ? leg.quote.gamma : bs.gamma,
+      theta: useLive && leg.quote.theta != null ? leg.quote.theta : bs.theta,
+      vega: useLive && leg.quote.vega != null ? leg.quote.vega : bs.vega,
+      rho: useLive && leg.quote.rho != null ? leg.quote.rho : bs.rho,
+    };
     delta += signed * 100 * g.delta;
     gamma += signed * 100 * g.gamma;
     theta += signed * 100 * g.theta;
     vega += signed * 100 * g.vega;
+    rho += signed * 100 * g.rho;
+    const bidAsk = leg.quote && leg.quote.bid != null && leg.quote.ask != null
+      ? `${leg.quote.bid.toFixed(2)}/${leg.quote.ask.toFixed(2)}`
+      : "—";
     perLeg.push({
       label: `${leg.side === "buy" ? "+" : "−"}${leg.qty} ${Number(leg.strike)} ${leg.right === "call" ? "C" : "P"} ${leg.expiration}`,
+      bidAsk,
       delta: signed * 100 * g.delta,
       gamma: signed * 100 * g.gamma,
       theta: signed * 100 * g.theta,
       vega: signed * 100 * g.vega,
+      rho: signed * 100 * g.rho,
       mid: g.price,
       ivPct: iv * 100,
     });
@@ -626,29 +599,9 @@ function compute() {
   return {
     spotN, rateN, ivN, ivShiftN, firstExp, lastExp, evalMs, xMin, xMax,
     xs, todayYs, evalYs, expYs, net, netCash, extremes, beToday, beEval, beExp,
-    volForProb, probs, greeks: { delta, gamma, theta, vega, perLeg }, skew,
+    volForProb, probs, greeks: { delta, gamma, theta, vega, rho, perLeg, hasLiveGreeks }, skew,
     scenarioRows, daysToFirst,
   };
-}
-
-/* ---------------- render ---------------- */
-
-function el(tag, attrs, ...kids) {
-  const n = document.createElement(tag);
-  if (attrs) {
-    for (const [k, v] of Object.entries(attrs)) {
-      if (v == null || v === false) continue;
-      if (k === "class") n.className = v;
-      else if (k === "text") n.textContent = v;
-      else if (k.startsWith("on") && typeof v === "function") n.addEventListener(k.slice(2), v);
-      else n.setAttribute(k, v === true ? "" : String(v));
-    }
-  }
-  for (const kid of kids) {
-    if (kid == null) continue;
-    n.appendChild(typeof kid === "string" ? document.createTextNode(kid) : kid);
-  }
-  return n;
 }
 
 function renderChart(model) {
@@ -690,7 +643,6 @@ function renderChart(model) {
   svg.setAttribute("width", "100%");
   svg.style.display = "block";
   svg.style.touchAction = "none";
-  svg.style.maxWidth = "100%";
 
   const add = (name, attrs, parent) => {
     const n = document.createElementNS(svgNS, name);
@@ -752,6 +704,137 @@ function renderChart(model) {
   return svg;
 }
 
+function setStatus(msg, kind) {
+  state.status = msg || "";
+  state.statusKind = kind || "";
+  const p = document.getElementById("status");
+  if (!p) return;
+  p.textContent = state.status;
+  p.className = "status" + (state.statusKind ? " " + state.statusKind : "");
+  p.hidden = !state.status;
+}
+
+function updateMarketDataBanner() {
+  const banner = document.getElementById("md-banner");
+  const dot = document.getElementById("md-dot");
+  const token = window.MarketDataLib ? window.MarketDataLib.getToken() : "";
+  if (dot) dot.classList.toggle("connected", Boolean(token));
+  if (!banner) return;
+
+  banner.innerHTML = "";
+  if (state.lastFetchUpdatedMs) {
+    banner.hidden = false;
+    banner.className = "md-banner live";
+    const creditTxt = state.lastCreditsRemaining != null ? ` · ${state.lastCreditsRemaining} credits left` : "";
+    banner.appendChild(el("span", {
+      text: `Data as of ${formatStamp(state.lastFetchUpdatedMs)} (24h delayed on Free / 15m on Starter)${creditTxt}`,
+    }));
+  } else if (!token) {
+    banner.hidden = false;
+    banner.className = "md-banner";
+    banner.appendChild(el("span", {
+      text: "Offline / manual mode — local Black-Scholes Greeks active. Add a free MarketData.app key to auto-fill spot, IV & Greeks.",
+    }));
+    banner.appendChild(el("button", {
+      type: "button",
+      class: "btn small",
+      text: "Connect Key",
+      onclick: openMdModal,
+    }));
+  } else {
+    banner.hidden = true;
+  }
+}
+
+async function fetchSingleLeg(leg, btnEl) {
+  if (!window.MarketDataLib) return;
+  const token = window.MarketDataLib.getToken();
+  if (!token) {
+    setStatus("No MarketData.app API key saved yet — using manual entry + local Black-Scholes Greeks. Tap Data Key to connect.", "");
+    openMdModal();
+    return;
+  }
+  const prevText = btnEl ? btnEl.textContent : "";
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = "…"; }
+  try {
+    setStatus(`Fetching ${state.ticker.toUpperCase()} ${leg.expiration} ${leg.strike} ${leg.right}...`, "");
+    const q = await window.MarketDataLib.fetchOptionLeg({
+      token,
+      ticker: state.ticker,
+      expiration: leg.expiration,
+      strike: leg.strike,
+      side: leg.right,
+    });
+    if (q.underlyingPrice != null && q.underlyingPrice > 0) {
+      state.spot = q.underlyingPrice.toFixed(2);
+    }
+    if (q.mid != null) {
+      leg.entry = Number(q.mid.toFixed(2));
+    }
+    if (q.ivPct != null) {
+      leg.iv = q.ivPct.toFixed(2);
+    }
+    leg.quote = q;
+    state.lastFetchUpdatedMs = q.updatedMs || Date.now();
+    if (q.creditsRemaining != null) state.lastCreditsRemaining = q.creditsRemaining;
+    syncMarketInputs();
+    renderLegsEditor();
+    refreshComputed();
+    updateMarketDataBanner();
+    setStatus(`Fetched ${q.optionSymbol || leg.strike}: Mid ${q.mid != null ? q.mid.toFixed(2) : "—"}, IV ${q.ivPct != null ? q.ivPct.toFixed(1) + "%" : "—"}.`, "ok");
+  } catch (err) {
+    setStatus(err && err.message ? err.message : String(err), "err");
+  } finally {
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = prevText || "Fetch"; }
+  }
+}
+
+async function fetchAllLegs() {
+  if (!window.MarketDataLib) return;
+  const token = window.MarketDataLib.getToken();
+  if (!token) {
+    setStatus("No MarketData.app API key saved yet — tap Data Key to paste your free token.", "");
+    openMdModal();
+    return;
+  }
+  const btn = document.getElementById("fetch-all-legs");
+  if (btn) { btn.disabled = true; btn.textContent = "Fetching..."; }
+  let okCount = 0;
+  let lastErr = "";
+  for (const leg of state.legs) {
+    try {
+      const q = await window.MarketDataLib.fetchOptionLeg({
+        token,
+        ticker: state.ticker,
+        expiration: leg.expiration,
+        strike: leg.strike,
+        side: leg.right,
+      });
+      if (q.underlyingPrice != null && q.underlyingPrice > 0) state.spot = q.underlyingPrice.toFixed(2);
+      if (q.mid != null) leg.entry = Number(q.mid.toFixed(2));
+      if (q.ivPct != null) leg.iv = q.ivPct.toFixed(2);
+      leg.quote = q;
+      state.lastFetchUpdatedMs = q.updatedMs || Date.now();
+      if (q.creditsRemaining != null) state.lastCreditsRemaining = q.creditsRemaining;
+      okCount++;
+    } catch (err) {
+      lastErr = err && err.message ? err.message : String(err);
+    }
+  }
+  if (btn) { btn.disabled = false; btn.textContent = "Fetch All Legs"; }
+  syncMarketInputs();
+  renderLegsEditor();
+  refreshComputed();
+  updateMarketDataBanner();
+  if (okCount === state.legs.length) {
+    setStatus(`Fetched all ${okCount} leg(s) from MarketData.app.`, "ok");
+  } else if (okCount > 0) {
+    setStatus(`Fetched ${okCount}/${state.legs.length} legs. Last error: ${lastErr}`, "err");
+  } else {
+    setStatus(lastErr || "Fetch failed.", "err");
+  }
+}
+
 function fieldInput(leg, key, type, extra) {
   const input = el("input", { type, value: key === "iv" ? String(leg.iv) : String(leg[key]), ...(extra || {}) });
   if (type === "number") input.setAttribute("inputmode", "decimal");
@@ -760,6 +843,7 @@ function fieldInput(leg, key, type, extra) {
     else if (key === "strike" || key === "entry") leg[key] = Number(input.value) || 0;
     else if (key === "iv") leg.iv = input.value;
     else if (key === "expiration") leg.expiration = input.value;
+    if (key === "strike" || key === "expiration") leg.quote = null;
     input.value = key === "iv" ? String(leg.iv) : String(leg[key]);
     refreshComputed();
   });
@@ -785,185 +869,186 @@ function rightSelect(leg) {
     el("option", { value: "put", text: "Put" })
   );
   s.value = leg.right;
-  s.addEventListener("change", () => { leg.right = s.value; refreshComputed(); });
+  s.addEventListener("change", () => { leg.right = s.value; leg.quote = null; refreshComputed(); });
   return s;
 }
 
-function removeBtn(leg) {
-  const b = el("button", { type: "button", class: "btn remove-leg", "aria-label": "Remove leg", text: "−" });
-  b.disabled = state.legs.length <= 1;
-  b.addEventListener("click", () => {
-    if (state.legs.length <= 1) return;
-    state.legs = state.legs.filter((l) => l.id !== leg.id);
-    renderLegsEditor();
-    refreshComputed();
-  });
+function fetchLegBtn(leg) {
+  const b = el("button", { type: "button", class: "btn small", text: "Fetch", title: "Fetch live/delayed quote & Greeks from MarketData.app" });
+  b.addEventListener("click", () => fetchSingleLeg(leg, b));
   return b;
 }
 
-function renderLegsEditor() {
-  const host = document.getElementById("legs-editor");
-  host.innerHTML = "";
-  const tableWrap = el("div", { class: "table-wrap legs-desktop" });
-  const table = el("table", { class: "legs-table" });
-  const thead = el("thead", {}, el("tr", {},
-    el("th", { text: "Side" }), el("th", { text: "Qty" }), el("th", { text: "CP" }),
-    el("th", { text: "Strike" }), el("th", { text: "Expiration" }), el("th", { text: "Entry" }),
-    el("th", { text: "IV%" }), el("th", { text: "" })
-  ));
-  const tbody = el("tbody");
-  for (const leg of state.legs) {
-    tbody.appendChild(el("tr", {},
-      el("td", {}, sideSelect(leg)),
-      el("td", { style: "width:64px" }, fieldInput(leg, "qty", "number", { min: "0", step: "1" })),
-      el("td", { style: "width:72px" }, rightSelect(leg)),
-      el("td", { style: "width:80px" }, fieldInput(leg, "strike", "number", { step: "0.5" })),
-      el("td", { style: "width:130px" }, fieldInput(leg, "expiration", "date")),
-      el("td", { style: "width:80px" }, fieldInput(leg, "entry", "number", { step: "0.01" })),
-      el("td", { style: "width:72px" }, fieldInput(leg, "iv", "number", { step: "0.1", placeholder: "glob" })),
-      el("td", { style: "width:40px" }, removeBtn(leg))
-    ));
-  }
-  table.append(thead, tbody);
-  tableWrap.appendChild(table);
-
-  const cards = el("div", { class: "leg-cards" });
-  state.legs.forEach((leg, i) => {
-    const card = el("div", { class: "leg-card" },
-      el("div", { class: "leg-card-head" },
-        el("span", { text: `Leg ${i + 1}` }),
-        removeBtn(leg)
-      ),
-      el("div", { class: "grid-2" },
-        el("label", {}, "Side", sideSelect(leg)),
-        el("label", {}, "Qty", fieldInput(leg, "qty", "number", { min: "0", step: "1" })),
-        el("label", {}, "CP", rightSelect(leg)),
-        el("label", {}, "Strike", fieldInput(leg, "strike", "number", { step: "0.5" })),
-        el("label", {}, "Expiration", fieldInput(leg, "expiration", "date")),
-        el("label", {}, "Entry", fieldInput(leg, "entry", "number", { step: "0.01" })),
-        el("label", {}, "IV%", fieldInput(leg, "iv", "number", { step: "0.1", placeholder: "glob" }))
-      )
-    );
-    cards.appendChild(card);
+function removeBtn(leg) {
+  return el("button", {
+    type: "button",
+    class: "btn small remove-leg",
+    text: "×",
+    disabled: state.legs.length <= 1,
+    "aria-label": "Remove leg",
+    onclick: () => {
+      if (state.legs.length <= 1) return;
+      state.legs = state.legs.filter((l) => l.id !== leg.id);
+      renderLegsEditor();
+      refreshComputed();
+    },
   });
-  host.append(tableWrap, cards);
-  refreshLegsHeading();
 }
 
 function refreshLegsHeading() {
-  const h = document.getElementById("legs-heading");
-  h.textContent = `Legs · ${state.ticker || "—"} (${state.legs.length}/8)`;
+  document.getElementById("legs-heading").textContent = `Legs (${state.legs.length})`;
   document.getElementById("add-leg").disabled = state.legs.length >= 8;
 }
 
-function fmtBes(arr) {
-  return arr.length === 0 ? "none in range" : arr.map((b) => b.toFixed(2)).join(", ");
+function renderLegsEditor() {
+  refreshLegsHeading();
+  const host = document.getElementById("legs-editor");
+  host.innerHTML = "";
+
+  const tblWrap = el("div", { class: "table-wrap legs-desktop" });
+  const tbl = el("table", { class: "legs-table" });
+  tbl.appendChild(el("thead", {}, el("tr", {},
+    el("th", { text: "Side" }),
+    el("th", { text: "Qty" }),
+    el("th", { text: "Type" }),
+    el("th", { text: "Strike" }),
+    el("th", { text: "Expiration" }),
+    el("th", { text: "Entry $" }),
+    el("th", { text: "IV %" }),
+    el("th", { text: "Quote" }),
+    el("th", { text: "" })
+  )));
+  const tb = el("tbody");
+  for (const leg of state.legs) {
+    tb.appendChild(el("tr", {},
+      el("td", {}, sideSelect(leg)),
+      el("td", {}, fieldInput(leg, "qty", "number", { min: 0, step: 1 })),
+      el("td", {}, rightSelect(leg)),
+      el("td", {}, fieldInput(leg, "strike", "number", { step: 0.5 })),
+      el("td", {}, fieldInput(leg, "expiration", "date")),
+      el("td", {}, fieldInput(leg, "entry", "number", { step: 0.01 })),
+      el("td", {}, fieldInput(leg, "iv", "number", { step: 0.1, placeholder: "global" })),
+      el("td", {}, fetchLegBtn(leg)),
+      el("td", {}, removeBtn(leg))
+    ));
+  }
+  tbl.appendChild(tb);
+  tblWrap.appendChild(tbl);
+  host.appendChild(tblWrap);
+
+  const cards = el("div", { class: "leg-cards" });
+  state.legs.forEach((leg, idx) => {
+    cards.appendChild(el("div", { class: "leg-card" },
+      el("div", { class: "leg-card-head" },
+        el("span", { text: `Leg ${idx + 1}` }),
+        el("div", { class: "leg-card-actions" }, fetchLegBtn(leg), removeBtn(leg))
+      ),
+      el("div", { class: "grid-2" },
+        el("label", {}, "Side", sideSelect(leg)),
+        el("label", {}, "Qty", fieldInput(leg, "qty", "number", { min: 0, step: 1 })),
+        el("label", {}, "Type", rightSelect(leg)),
+        el("label", {}, "Strike", fieldInput(leg, "strike", "number", { step: 0.5 })),
+        el("label", {}, "Expiration", fieldInput(leg, "expiration", "date")),
+        el("label", {}, "Entry $", fieldInput(leg, "entry", "number", { step: 0.01 })),
+        el("label", {}, "IV % (blank = global)", fieldInput(leg, "iv", "number", { step: 0.1, placeholder: "global" }))
+      )
+    ));
+  });
+  host.appendChild(cards);
 }
 
 function refreshComputed() {
-  const m = compute();
+  const model = compute();
   document.getElementById("asof").textContent = `As of ${formatStamp(state.nowMs)}`;
 
   const skewHost = document.getElementById("skew");
   skewHost.innerHTML = "";
-  if (m.skew) {
-    const flag = el("span", {
-      class: `pill ${m.skew.favorable ? "ok" : "warn"}`,
-      text: m.skew.favorable ? "FAVORABLE — short IV > long IV" : "UNFAVORABLE — short IV ≤ long IV",
-    });
-    const dl = el("dl", { class: "props" },
-      el("div", {}, el("dt", { text: "Skew (short IV vs long IV)" }),
-        el("dd", { text: `Short ${fmtNum(m.skew.shortIv, 2)}% · Long ${fmtNum(m.skew.longIv, 2)}% · edge ${fmtNum(m.skew.edge, 2)} vol pts` })),
-      el("div", {}, el("dt", { text: "Skew flag" }), el("dd", {}, flag))
-    );
-    skewHost.appendChild(dl);
-  } else {
-    skewHost.appendChild(el("p", { class: "note", text: "Skew readout needs at least one long and one short leg (uses per-leg IV or global)." }));
+  if (model.skew) {
+    skewHost.appendChild(el("span", {
+      class: `pill ${model.skew.favorable ? "ok" : "warn"}`,
+      text: `Short IV ${model.skew.shortIv.toFixed(1)}% vs Long IV ${model.skew.longIv.toFixed(1)}% (${model.skew.edge >= 0 ? "+" : ""}${model.skew.edge.toFixed(1)} vol pts — ${model.skew.favorable ? "favorable" : "unfavorable"})`,
+    }));
   }
 
-  const daysBit = m.daysToFirst != null ? ` · ${m.daysToFirst.toFixed(1)}d` : "";
-  document.getElementById("eval-label").textContent = `Evaluation date (now → first expiration${daysBit}):`;
-  document.getElementById("eval-stamp").textContent = formatStamp(m.evalMs);
-  const evalSlider = document.getElementById("evalFrac");
-  if (document.activeElement !== evalSlider) evalSlider.value = String(Math.round(state.evalFrac * 1000));
+  document.getElementById("eval-label").textContent =
+    model.daysToFirst !== null
+      ? `Evaluation date (${Math.round(model.daysToFirst)}d to first expiration)`
+      : "Evaluation date";
+  document.getElementById("eval-stamp").textContent = formatStamp(model.evalMs);
 
   const chartHost = document.getElementById("chart");
   chartHost.innerHTML = "";
-  chartHost.appendChild(renderChart(m));
+  chartHost.appendChild(renderChart(model));
 
-  const hoverEl = document.getElementById("hover-readout");
-  if (state.hoverIdx != null && state.hoverIdx >= 0 && state.hoverIdx < m.xs.length) {
+  const readout = document.getElementById("hover-readout");
+  if (state.hoverIdx != null && state.hoverIdx < model.xs.length) {
     const i = state.hoverIdx;
-    hoverEl.innerHTML = `Price ${m.xs[i].toFixed(2)} &nbsp; <span style="color:var(--text)">Today ${moneySigned(m.todayYs[i])}</span> &nbsp; <span style="color:var(--gold)">Eval ${moneySigned(m.evalYs[i])}</span> &nbsp; <span style="color:var(--accent)">1st exp ${moneySigned(m.expYs[i])}</span>`;
+    readout.textContent = `Spot $${model.xs[i].toFixed(2)} · Today ${moneySigned(model.todayYs[i])} · Eval ${moneySigned(model.evalYs[i])} · First exp ${moneySigned(model.expYs[i])}`;
   } else {
-    hoverEl.textContent = "Hover or tap the chart for a crosshair readout.";
+    readout.textContent = "Hover or tap the chart for a crosshair readout.";
   }
 
-  const netVal = m.netCash > 0
-    ? `Debit ${money(m.netCash)} (${fmtNum(m.net, 2)}/sh)`
-    : m.netCash < 0
-      ? `Credit ${money(-m.netCash)} (${fmtNum(-m.net, 2)}/sh)`
-      : "$0 even";
-  const firstVal = m.firstExp != null
-    ? `${formatYMD(m.firstExp)}${m.daysToFirst != null ? ` (${m.daysToFirst.toFixed(1)}d)` : ""}`
-    : "—";
-  const items = [
-    ["Net debit / credit", netVal],
-    ["First expiration (4pm ET)", firstVal],
-    ["Last expiration", m.lastExp != null ? formatYMD(m.lastExp) : "—"],
-    ["Breakevens · today", fmtBes(m.beToday)],
-    ["Breakevens · eval date", fmtBes(m.beEval)],
-    ["Breakevens · 1st expiration", fmtBes(m.beExp)],
-    ["Max profit · 1st exp", m.extremes.maxP],
-    ["Max loss · 1st exp", m.extremes.maxL],
-    ["Net delta", fmtNum(m.greeks.delta, 2)],
-    ["Net gamma", fmtNum(m.greeks.gamma, 4)],
-    ["Net theta / day", moneySigned(m.greeks.theta)],
-    ["Net vega (per 1 vol pt)", moneySigned(m.greeks.vega)],
+  const fmtBe = (arr) => (arr.length ? arr.map((b) => `$${b.toFixed(2)}`).join(", ") : "none");
+  const summaryHost = document.getElementById("summary-props");
+  summaryHost.innerHTML = "";
+  const rows = [
+    ["Underlying", `${state.ticker || "—"} @ $${model.spotN.toFixed(2)}`],
+    [model.net >= 0 ? "Net debit" : "Net credit", `$${Math.abs(model.net).toFixed(2)}/sh (${money(Math.abs(model.netCash))})`],
+    ["Max profit (first exp)", model.extremes.maxP],
+    ["Max loss (first exp)", model.extremes.maxL],
+    ["Breakevens (first exp)", fmtBe(model.beExp)],
+    ["Breakevens (eval date)", fmtBe(model.beEval)],
+    ["Net Delta", fmtNum(model.greeks.delta, 1)],
+    ["Net Gamma", fmtNum(model.greeks.gamma, 3)],
+    ["Net Theta / day", moneySigned(model.greeks.theta)],
+    ["Net Vega / 1 vol pt", moneySigned(model.greeks.vega)],
+    ["Net Rho / 1% rate", moneySigned(model.greeks.rho)],
   ];
-  const props = document.getElementById("summary-props");
-  props.innerHTML = "";
-  for (const [k, v] of items) props.appendChild(el("div", {}, el("dt", { text: k }), el("dd", { text: v })));
+  for (const [k, v] of rows) {
+    summaryHost.appendChild(el("div", {}, el("dt", { text: k }), el("dd", { text: v })));
+  }
 
-  document.getElementById("prob-intro").innerHTML =
-    `P(PROFIT) at first expiration (estimate) — lognormal mass where 1st-exp P/L &gt; 0, using ${m.volForProb ? `${(m.volForProb * 100).toFixed(1)}%` : "—"} IV (ATM leg if implied, else global, plus IV shift):`;
-  const profit = Math.max(0, Math.min(100, m.probs.profitPct));
-  const loss = Math.max(0, 100 - profit);
-  const bar = document.getElementById("prob-bar");
-  bar.innerHTML = "";
-  const track = el("div", { class: "prob-track" },
-    el("div", { class: "prob-loss", style: `width:${loss}%`, text: loss >= 10 ? `${loss.toFixed(0)}% loss` : "" }),
-    el("div", { class: "prob-win", style: `width:${profit}%`, text: profit >= 10 ? `${profit.toFixed(0)}% profit` : "" })
-  );
-  bar.append(track, el("p", { class: "note", text: `P(PROFIT) ${profit.toFixed(1)}% · P(loss) ${loss.toFixed(1)}% · profitable region(s): ${m.probs.intervals}` }));
+  document.getElementById("prob-intro").textContent =
+    `Estimated P(PROFIT) at first expiration (lognormal, IV ${(model.volForProb * 100).toFixed(1)}%): ${model.probs.profitPct.toFixed(1)}% · Profitable range: ${model.probs.intervals}`;
+  const probHost = document.getElementById("prob-bar");
+  probHost.innerHTML = "";
+  probHost.appendChild(el("div", { class: "prob-track" },
+    el("div", { class: "prob-loss", style: `width:${model.probs.lossPct.toFixed(1)}%`, text: model.probs.lossPct >= 14 ? `Loss ${model.probs.lossPct.toFixed(0)}%` : "" }),
+    el("div", { class: "prob-win", style: `width:${model.probs.profitPct.toFixed(1)}%`, text: model.probs.profitPct >= 14 ? `Profit ${model.probs.profitPct.toFixed(0)}%` : "" })
+  ));
 
   const scBody = document.querySelector("#scenario-table tbody");
   scBody.innerHTML = "";
-  for (const row of m.scenarioRows) {
+  for (const r of model.scenarioRows) {
     scBody.appendChild(el("tr", {},
-      el("td", { text: `${row.pct >= 0 ? "+" : ""}${row.pct}%` }),
-      el("td", { class: "num", text: row.S.toFixed(2) }),
-      el("td", { class: "num", text: moneySigned(row.pl) })
+      el("td", { text: r.pct === 0 ? "0% (spot)" : `${r.pct > 0 ? "+" : ""}${r.pct}%` }),
+      el("td", { class: "num", text: `$${r.S.toFixed(2)}` }),
+      el("td", { class: "num", text: moneySigned(r.pl) })
     ));
+  }
+
+  const gNote = document.getElementById("greeks-source-note");
+  if (gNote) {
+    gNote.textContent = model.greeks.hasLiveGreeks
+      ? "Showing MarketData.app Greeks where fetched (Rho via Black-Scholes). Shift IV to stress with Black-Scholes."
+      : "Computed locally via European Black-Scholes.";
   }
 
   const gBody = document.querySelector("#greeks-table tbody");
   gBody.innerHTML = "";
-  for (const g of m.greeks.perLeg) {
+  for (const l of model.greeks.perLeg) {
     gBody.appendChild(el("tr", {},
-      el("td", { text: g.label }),
-      el("td", { class: "num", text: fmtNum(g.mid, 2) }),
-      el("td", { class: "num", text: fmtNum(g.ivPct, 2) }),
-      el("td", { class: "num", text: fmtNum(g.delta, 2) }),
-      el("td", { class: "num", text: fmtNum(g.gamma, 4) }),
-      el("td", { class: "num", text: fmtNum(g.theta, 2) }),
-      el("td", { class: "num", text: fmtNum(g.vega, 2) })
+      el("td", { text: l.label }),
+      el("td", { class: "num", text: l.bidAsk }),
+      el("td", { class: "num", text: `$${l.mid.toFixed(2)}` }),
+      el("td", { class: "num", text: `${l.ivPct.toFixed(1)}%` }),
+      el("td", { class: "num", text: fmtNum(l.delta, 1) }),
+      el("td", { class: "num", text: fmtNum(l.gamma, 3) }),
+      el("td", { class: "num", text: moneySigned(l.theta) }),
+      el("td", { class: "num", text: moneySigned(l.vega) }),
+      el("td", { class: "num", text: moneySigned(l.rho) })
     ));
   }
-
-  const st = document.getElementById("status");
-  if (state.status) { st.hidden = false; st.textContent = state.status; }
-  else { st.hidden = true; st.textContent = ""; }
 }
 
 function syncMarketInputs() {
@@ -980,132 +1065,698 @@ function syncMarketInputs() {
 function applyPreset(id) {
   state.preset = id;
   state.legs = presetLegs(id);
-  const s = presetSpot(id);
-  if (s != null) state.spot = s;
-  const tkr = presetTicker(id);
-  if (tkr != null) state.ticker = tkr;
-  if (id === "live" || id === "theta8" || id === "theta2") state.rangePct = "30";
-  if (id === "iren") { state.rangePct = "130"; state.globalIv = "109"; }
-  if (id === "irendiag") { state.rangePct = "130"; state.globalIv = "126"; }
-  if (id === "tslacal20") { state.rangePct = "60"; state.globalIv = "44"; }
-  if (id === "tslacalatm") { state.rangePct = "40"; state.globalIv = "46"; }
-  if (id === "tsladiag") { state.rangePct = "50"; state.globalIv = "46"; }
-  if (id === "tsla410jan") { state.rangePct = "40"; state.globalIv = "43"; }
-  if (id === "tsla410feb") { state.rangePct = "40"; state.globalIv = "45"; }
-  if (id === "tsla370jan") { state.rangePct = "30"; state.globalIv = "45"; }
-  if (id === "live") state.globalIv = "40";
-  state.evalFrac = 1;
+  const sp = presetSpot(id);
+  if (sp != null) state.spot = sp;
+  const tk = presetTicker(id);
+  if (tk != null) state.ticker = tk;
   state.ivShift = "0";
   state.hoverIdx = null;
-  state.status = `Loaded preset: ${id}`;
+  state.lastFetchUpdatedMs = null;
+  setStatus("", "");
   syncMarketInputs();
   renderLegsEditor();
   refreshComputed();
+  updateMarketDataBanner();
 }
 
 function implyAll() {
   const spotN = Number(state.spot) || 0;
   const rateN = (Number(state.rate) || 0) / 100;
-  let ok = 0, fail = 0;
-  state.legs = state.legs.map((leg) => {
+  let ok = 0, failed = 0;
+  for (const leg of state.legs) {
     const exp = expiryMs(leg.expiration);
-    const T = Number.isFinite(exp) ? Math.max(0, yearsBetween(state.nowMs, exp)) : 0;
-    const target = Number(leg.entry) || 0;
-    const vol = implyVol(spotN, Number(leg.strike) || 0, T, rateN, leg.right === "call", target);
-    if (vol === null) { fail += 1; return { ...leg, iv: "0" }; }
-    ok += 1;
-    return { ...leg, iv: (vol * 100).toFixed(2) };
-  });
-  state.ivShift = "0";
-  state.status = fail
-    ? `Implied IV on ${ok} leg(s); ${fail} at/below intrinsic → IV set 0 (today P/L may not be flat).`
-    : `Implied IV filled on ${ok} leg(s). Today P/L at spot should be ~$0 before an IV shift.`;
-  syncMarketInputs();
+    const T = Number.isFinite(exp) ? yearsBetween(state.nowMs, exp) : 0;
+    const iv = implyVol(spotN, Number(leg.strike) || 0, T, rateN, leg.right === "call", Number(leg.entry) || 0);
+    if (iv != null) { leg.iv = (iv * 100).toFixed(2); ok++; }
+    else failed++;
+  }
   renderLegsEditor();
   refreshComputed();
+  setStatus(
+    failed ? `Implied IV on ${ok} leg(s); ${failed} could not be implied (entry below intrinsic or expired).` : `Implied IV updated on ${ok} leg(s).`,
+    failed ? "" : "ok"
+  );
 }
 
-function exportJson() {
-  const payload = {
+function serializeBook() {
+  return {
     ticker: state.ticker,
     spot: Number(state.spot) || 0,
     rate: Number(state.rate) || 0,
     globalIv: Number(state.globalIv) || 0,
     rangePct: Number(state.rangePct) || 25,
-    ivShift: Number(state.ivShift) || 0,
-    legs: state.legs.map(({ id, ...rest }) => rest),
+    legs: state.legs.map(({ side, qty, right, strike, expiration, entry, iv }) => ({
+      side, qty, right, strike, expiration, entry, iv,
+    })),
   };
-  document.getElementById("jsonBox").value = JSON.stringify(payload, null, 2);
-  state.status = "Exported JSON below — copy to save.";
+}
+
+function loadBookObject(parsed) {
+  if (!parsed || !Array.isArray(parsed.legs) || !parsed.legs.length) {
+    throw new Error("Book needs a non-empty legs array.");
+  }
+  if (parsed.ticker != null) state.ticker = String(parsed.ticker);
+  if (parsed.spot != null) state.spot = String(parsed.spot);
+  if (parsed.rate != null) state.rate = String(parsed.rate);
+  if (parsed.globalIv != null) state.globalIv = String(parsed.globalIv);
+  if (parsed.rangePct != null) state.rangePct = String(parsed.rangePct);
+  state.legs = parsed.legs.slice(0, 8).map((l) => ({
+    id: uid(),
+    side: l.side === "sell" ? "sell" : "buy",
+    qty: Math.max(0, Number(l.qty) || 0),
+    right: l.right === "put" ? "put" : "call",
+    strike: Number(l.strike) || 0,
+    expiration: String(l.expiration || futureDateYMD(60)),
+    entry: Number(l.entry) || 0,
+    iv: l.iv == null ? "" : String(l.iv),
+    quote: null,
+  }));
+  state.lastFetchUpdatedMs = null;
+  syncMarketInputs();
+  renderLegsEditor();
   refreshComputed();
+  updateMarketDataBanner();
+}
+
+function exportJson() {
+  document.getElementById("jsonBox").value = JSON.stringify(serializeBook(), null, 2);
+  setStatus("Exported current book to JSON.", "ok");
 }
 
 function importJson() {
   try {
-    const data = JSON.parse(document.getElementById("jsonBox").value);
-    if (data.ticker) state.ticker = String(data.ticker);
-    if (data.spot != null) state.spot = String(data.spot);
-    if (data.rate != null) state.rate = String(data.rate);
-    if (data.globalIv != null) state.globalIv = String(data.globalIv);
-    if (data.rangePct != null) state.rangePct = String(data.rangePct);
-    if (data.ivShift != null) state.ivShift = String(data.ivShift);
-    if (Array.isArray(data.legs) && data.legs.length > 0) {
-      state.legs = data.legs.slice(0, 8).map((l) => ({
-        id: uid(),
-        side: l.side === "sell" ? "sell" : "buy",
-        qty: Number(l.qty) || 0,
-        right: l.right === "put" ? "put" : "call",
-        strike: Number(l.strike) || 0,
-        expiration: String(l.expiration || "2026-11-13"),
-        entry: Number(l.entry) || 0,
-        iv: l.iv != null ? String(l.iv) : "",
-      }));
-    }
-    state.status = "Imported JSON.";
-    syncMarketInputs();
-    renderLegsEditor();
-    refreshComputed();
-  } catch {
-    state.status = "Import failed — check JSON.";
-    refreshComputed();
+    const parsed = JSON.parse(document.getElementById("jsonBox").value);
+    loadBookObject(parsed);
+    setStatus(`Imported ${state.legs.length} leg(s).`, "ok");
+  } catch (err) {
+    setStatus(`Import failed: ${err && err.message ? err.message : "invalid JSON"}`, "err");
   }
 }
 
-function applyTheme(mode) {
-  document.body.classList.remove("theme-light", "theme-dark");
-  if (mode === "light") document.body.classList.add("theme-light");
-  if (mode === "dark") document.body.classList.add("theme-dark");
-  const light = document.body.classList.contains("theme-light") ||
-    (!document.body.classList.contains("theme-dark") && window.matchMedia("(prefers-color-scheme: light)").matches);
-  document.getElementById("theme-color-meta").setAttribute("content", light ? "#f3f5f8" : "#0C1520");
-  try { localStorage.setItem("oa-theme", mode); } catch { /* ignore */ }
+/* ---------------- Saved Strategies (localStorage) ---------------- */
+
+function readSavedStrategies() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(STRATEGIES_KEY) || "[]");
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedStrategies(list) {
+  try {
+    localStorage.setItem(STRATEGIES_KEY, JSON.stringify(list));
+  } catch {
+    /* ignore */
+  }
+}
+
+function renderSavedStrategies() {
+  const host = document.getElementById("saved-strategies-list");
+  if (!host) return;
+  const list = readSavedStrategies();
+  host.innerHTML = "";
+  if (!list.length) {
+    host.appendChild(el("p", { class: "note", text: "No strategies saved on this device yet." }));
+    return;
+  }
+  for (const item of list) {
+    host.appendChild(el("div", { class: "saved-item" },
+      el("div", { class: "saved-item-meta" },
+        el("div", { class: "saved-item-name", text: item.name }),
+        el("div", { class: "saved-item-sub", text: `${item.book.ticker || "—"} · ${item.book.legs.length} leg(s) · Saved ${formatYMD(item.savedAt)}` })
+      ),
+      el("div", { class: "btn-group" },
+        el("button", {
+          type: "button",
+          class: "btn small primary",
+          text: "Load",
+          onclick: () => {
+            loadBookObject(item.book);
+            setStatus(`Loaded strategy "${item.name}".`, "ok");
+          },
+        }),
+        el("button", {
+          type: "button",
+          class: "btn small danger-btn",
+          text: "Delete",
+          onclick: () => {
+            const next = readSavedStrategies().filter((s) => s.id !== item.id);
+            writeSavedStrategies(next);
+            renderSavedStrategies();
+          },
+        })
+      )
+    ));
+  }
+}
+
+function saveCurrentStrategy() {
+  const inp = document.getElementById("strategy-name");
+  const name = (inp.value || "").trim() || `${state.ticker || "Setup"} (${state.legs.length} legs)`;
+  const list = readSavedStrategies();
+  list.unshift({ id: uid(), name, savedAt: Date.now(), book: serializeBook() });
+  writeSavedStrategies(list.slice(0, 25));
+  inp.value = "";
+  renderSavedStrategies();
+  setStatus(`Saved "${name}" to this device.`, "ok");
+}
+
+/* ---------------- MarketData Settings Modal ---------------- */
+
+function openMdModal() {
+  const modal = document.getElementById("md-modal");
+  const inp = document.getElementById("md-token-input");
+  const st = document.getElementById("md-modal-status");
+  if (window.MarketDataLib) inp.value = window.MarketDataLib.getToken();
+  inp.type = "password";
+  document.getElementById("md-token-toggle").textContent = "Show";
+  st.hidden = true;
+  modal.hidden = false;
+  inp.focus();
+}
+
+function closeMdModal() {
+  document.getElementById("md-modal").hidden = true;
+}
+
+function setMdModalStatus(msg, kind) {
+  const st = document.getElementById("md-modal-status");
+  st.textContent = msg;
+  st.className = "status" + (kind ? " " + kind : "");
+  st.hidden = !msg;
+}
+
+/* ---------------- Passphrase Modal (AES-GCM) ---------------- */
+
+let cryptoModalResolver = null;
+
+function openCryptoModal(title, desc, submitLabel) {
+  return new Promise((resolve) => {
+    cryptoModalResolver = resolve;
+    document.getElementById("crypto-modal-title").textContent = title;
+    document.getElementById("crypto-modal-desc").textContent = desc;
+    document.getElementById("crypto-pass-submit").textContent = submitLabel || "Continue";
+    const inp = document.getElementById("crypto-pass-input");
+    inp.value = "";
+    const st = document.getElementById("crypto-modal-status");
+    st.hidden = true;
+    document.getElementById("crypto-modal").hidden = false;
+    inp.focus();
+  });
+}
+
+function closeCryptoModal(val) {
+  document.getElementById("crypto-modal").hidden = true;
+  if (cryptoModalResolver) {
+    const r = cryptoModalResolver;
+    cryptoModalResolver = null;
+    r(val);
+  }
+}
+
+/* ---------------- Family Plan Tab ---------------- */
+
+function setFpStatus(elId, msg, kind) {
+  const node = document.getElementById(elId);
+  if (!node) return;
+  node.textContent = msg || "";
+  node.className = "status" + (kind ? " " + kind : "");
+  node.hidden = !msg;
+}
+
+function initFpControlsFromSnapshot(snap) {
+  const defs = snap.projection_defaults || {};
+  fpState.target = Number(defs.target || (snap.targets && snap.targets.retirement_target) || 3000000);
+  fpState.annualReturn = Number(defs.annual_return != null ? defs.annual_return : 0.10);
+  fpState.monthlySavings = Number(defs.monthly_savings != null ? defs.monthly_savings : (snap.savings_windows && snap.savings_windows.trailing_12m) || 5000);
+  fpState.horizonYears = Number(defs.horizon_years || 15);
+  fpState.inflationTaxDrag = Number(defs.inflation_tax_drag != null ? defs.inflation_tax_drag : 0.025);
+  fpState.includeCheckingAboveFloor = defs.include_checking_above_floor !== false;
+  fpState.includeIra = defs.include_ira !== false;
+  fpState.hoverYearIdx = null;
+  syncFpControlInputs();
+}
+
+function syncFpControlInputs() {
+  document.getElementById("fp-target").value = String(fpState.target);
+  document.getElementById("fp-return").value = String((fpState.annualReturn * 100).toFixed(1));
+  document.getElementById("fp-savings").value = String(Math.round(fpState.monthlySavings));
+  document.getElementById("fp-horizon").value = String(fpState.horizonYears);
+  document.getElementById("fp-drag").value = String((fpState.inflationTaxDrag * 100).toFixed(2));
+  document.getElementById("fp-inc-floor").checked = fpState.includeCheckingAboveFloor;
+  document.getElementById("fp-inc-ira").checked = fpState.includeIra;
+  document.getElementById("fp-return-val").textContent = `${(fpState.annualReturn * 100).toFixed(1)}%`;
+  document.getElementById("fp-savings-val").textContent = money(fpState.monthlySavings);
+  document.getElementById("fp-horizon-val").textContent = `${fpState.horizonYears} yrs`;
+  document.getElementById("fp-drag-val").textContent = `${(fpState.inflationTaxDrag * 100).toFixed(2)}%`;
+}
+
+function renderProjectionChart(series, target) {
+  const theme = themeColors();
+  const W = 960, H = 380, padL = 72, padR = 24, padT = 30, padB = 42;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const allVals = [
+    ...series.bear.map((p) => p.balance),
+    ...series.base.map((p) => p.balance),
+    ...series.bull.map((p) => p.balance),
+    ...series.realBase.map((p) => p.balance),
+    target,
+  ];
+  const yMin = 0;
+  let yMax = Math.max(100000, ...allVals) * 1.08;
+  const n = series.base.length;
+  const xScale = (i) => padL + (i / Math.max(1, n - 1)) * plotW;
+  const yScale = (y) => padT + ((yMax - y) / (yMax - yMin || 1)) * plotH;
+  const pathFor = (pts) => pts.map((p, i) => `${i === 0 ? "M" : "L"}${xScale(i)},${yScale(p.balance)}`).join("");
+
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("width", "100%");
+  svg.style.display = "block";
+  svg.style.touchAction = "none";
+
+  const add = (name, attrs) => {
+    const node = document.createElementNS(svgNS, name);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    svg.appendChild(node);
+    return node;
+  };
+
+  add("rect", { x: 0, y: 0, width: W, height: H, fill: theme.bg, rx: 12 });
+
+  for (let i = 0; i <= 4; i++) {
+    const yv = (yMax * i) / 4;
+    add("line", { x1: padL, x2: W - padR, y1: yScale(yv), y2: yScale(yv), stroke: theme.border, "stroke-width": 1 });
+    const t = add("text", { x: padL - 8, y: yScale(yv) + 4, "text-anchor": "end", fill: theme.text3, "font-size": 11, "font-family": theme.font });
+    t.textContent = moneyCompact(yv);
+  }
+
+  const xStep = Math.max(1, Math.ceil((n - 1) / 6));
+  for (let i = 0; i < n; i += xStep) {
+    const t = add("text", { x: xScale(i), y: H - 14, "text-anchor": "middle", fill: theme.text3, "font-size": 11, "font-family": theme.font });
+    t.textContent = series.base[i].label;
+  }
+
+  if (target > 0 && target <= yMax) {
+    const ty = yScale(target);
+    add("line", { x1: padL, x2: W - padR, y1: ty, y2: ty, stroke: theme.gold, "stroke-width": 1.5, "stroke-dasharray": "6 4" });
+    const tl = add("text", { x: W - padR - 4, y: ty - 6, "text-anchor": "end", fill: theme.gold, "font-size": 11, "font-family": theme.font });
+    tl.textContent = `Goal ${moneyCompact(target)}`;
+  }
+
+  add("path", { d: pathFor(series.bear), fill: "none", stroke: theme.danger, "stroke-width": 2 });
+  add("path", { d: pathFor(series.realBase), fill: "none", stroke: theme.text2, "stroke-width": 1.75, "stroke-dasharray": "4 4" });
+  add("path", { d: pathFor(series.base), fill: "none", stroke: theme.exp, "stroke-width": 2.75 });
+  add("path", { d: pathFor(series.bull), fill: "none", stroke: theme.green, "stroke-width": 2.25 });
+
+  const hi = fpState.hoverYearIdx;
+  if (hi != null && hi >= 0 && hi < n) {
+    const hx = xScale(hi);
+    add("line", { x1: hx, x2: hx, y1: padT, y2: H - padB, stroke: theme.text2, "stroke-width": 1, "stroke-dasharray": "3 3" });
+    add("circle", { cx: hx, cy: yScale(series.bear[hi].balance), r: 4, fill: theme.danger });
+    add("circle", { cx: hx, cy: yScale(series.base[hi].balance), r: 4.5, fill: theme.exp });
+    add("circle", { cx: hx, cy: yScale(series.bull[hi].balance), r: 4, fill: theme.green });
+  }
+
+  const l1 = add("text", { x: padL, y: 18, fill: theme.danger, "font-size": 12, "font-family": theme.font });
+  l1.textContent = `Bear (${(series.rates.bear * 100).toFixed(1)}%)`;
+  const l2 = add("text", { x: padL + 110, y: 18, fill: theme.exp, "font-size": 12, "font-family": theme.font });
+  l2.textContent = `Base (${(series.rates.base * 100).toFixed(1)}%)`;
+  const l3 = add("text", { x: padL + 220, y: 18, fill: theme.green, "font-size": 12, "font-family": theme.font });
+  l3.textContent = `Bull (${(series.rates.bull * 100).toFixed(1)}%)`;
+  const l4 = add("text", { x: padL + 330, y: 18, fill: theme.text2, "font-size": 12, "font-family": theme.font });
+  l4.textContent = `Real Base (${(series.rates.realBase * 100).toFixed(1)}%)`;
+
+  const onMove = (e) => {
+    const rect = svg.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * W;
+    const t = (px - padL) / plotW;
+    if (t < 0 || t > 1) {
+      if (fpState.hoverYearIdx != null) { fpState.hoverYearIdx = null; renderFamilyProjectionOnly(); }
+      return;
+    }
+    const idx = Math.max(0, Math.min(n - 1, Math.round(t * (n - 1))));
+    if (fpState.hoverYearIdx !== idx) { fpState.hoverYearIdx = idx; renderFamilyProjectionOnly(); }
+  };
+  svg.addEventListener("pointermove", onMove);
+  svg.addEventListener("pointerdown", onMove);
+  svg.addEventListener("pointerleave", () => {
+    if (fpState.hoverYearIdx != null) { fpState.hoverYearIdx = null; renderFamilyProjectionOnly(); }
+  });
+  return svg;
+}
+
+function getFpStartingBalance(summary) {
+  let start = summary.taxable;
+  if (fpState.includeIra) start += summary.ira;
+  if (fpState.includeCheckingAboveFloor) start += summary.aboveFloor;
+  return start;
+}
+
+function renderFamilyProjectionOnly() {
+  const snap = fpState.snapshot;
+  if (!snap || !window.FamilyPlanLib) return;
+  const FP = window.FamilyPlanLib;
+  const summary = FP.computeSummary(snap);
+  const startBal = getFpStartingBalance(summary);
+  const asOf = FP.parseAsOfDate(snap.as_of);
+
+  const series = FP.buildProjectionSeries({
+    startBalance: startBal,
+    monthlyAdd: fpState.monthlySavings,
+    annualReturn: fpState.annualReturn,
+    scenarioSpread: 0.03,
+    inflationTaxDrag: fpState.inflationTaxDrag,
+    horizonYears: fpState.horizonYears,
+    asOf: snap.as_of,
+  });
+
+  const last = series.base.length - 1;
+  const bearMonths = FP.monthsToTargetInvested(startBal, fpState.monthlySavings, series.rates.bear, fpState.target);
+  const baseMonths = FP.monthsToTargetInvested(startBal, fpState.monthlySavings, series.rates.base, fpState.target);
+  const bullMonths = FP.monthsToTargetInvested(startBal, fpState.monthlySavings, series.rates.bull, fpState.target);
+
+  const cardsHost = document.getElementById("fp-scenario-cards");
+  cardsHost.innerHTML = "";
+  const cards = [
+    {
+      cls: "scenario-card",
+      title: `Bear (${(series.rates.bear * 100).toFixed(1)}%/yr)`,
+      val: money(series.bear[last].balance),
+      sub: `Yr ${fpState.horizonYears} · Goal: ${FP.arrivalInfo(asOf, bearMonths).calendar}`,
+    },
+    {
+      cls: "scenario-card base",
+      title: `Base (${(series.rates.base * 100).toFixed(1)}%/yr)`,
+      val: money(series.base[last].balance),
+      sub: `Real: ${money(series.realBase[last].balance)} · Goal: ${FP.arrivalInfo(asOf, baseMonths).calendar}`,
+    },
+    {
+      cls: "scenario-card",
+      title: `Bull (${(series.rates.bull * 100).toFixed(1)}%/yr)`,
+      val: money(series.bull[last].balance),
+      sub: `Yr ${fpState.horizonYears} · Goal: ${FP.arrivalInfo(asOf, bullMonths).calendar}`,
+    },
+  ];
+  for (const c of cards) {
+    cardsHost.appendChild(el("div", { class: c.cls },
+      el("div", { class: "scenario-title", text: c.title }),
+      el("div", { class: "scenario-val", text: c.val }),
+      el("div", { class: "scenario-sub", text: c.sub })
+    ));
+  }
+
+  const chartHost = document.getElementById("fp-chart");
+  chartHost.innerHTML = "";
+  chartHost.appendChild(renderProjectionChart(series, fpState.target));
+
+  const readout = document.getElementById("fp-chart-readout");
+  const hi = fpState.hoverYearIdx;
+  if (hi != null && hi < series.base.length) {
+    readout.textContent = `Year ${series.base[hi].label} (+${hi}y): Bear ${money(series.bear[hi].balance)} · Base ${money(series.base[hi].balance)} (Real ${money(series.realBase[hi].balance)}) · Bull ${money(series.bull[hi].balance)}`;
+  } else {
+    readout.textContent = `Starting invested pile: ${money(startBal)} · Hover or tap the chart to inspect any year.`;
+  }
+
+  const sensBody = document.querySelector("#fp-sensitivity-table tbody");
+  sensBody.innerHTML = "";
+  for (const rate of FP.RETIREMENT_RATES) {
+    const m = FP.monthsToTargetInvested(startBal, fpState.monthlySavings, rate, fpState.target);
+    const info = FP.arrivalInfo(asOf, m);
+    sensBody.appendChild(el("tr", {},
+      el("td", { text: `${(rate * 100).toFixed(0)}% / yr` }),
+      el("td", { class: "num", text: info.months != null ? String(info.months) : "—" }),
+      el("td", { class: "num", text: info.calendar })
+    ));
+  }
+}
+
+function renderFamilyPlan() {
+  const emptyCard = document.getElementById("fp-empty-card");
+  const dash = document.getElementById("fp-dashboard");
+  const snap = fpState.snapshot;
+
+  if (!snap || !window.FamilyPlanLib) {
+    emptyCard.hidden = false;
+    dash.hidden = true;
+    return;
+  }
+
+  emptyCard.hidden = true;
+  dash.hidden = false;
+  document.getElementById("fp-demo-banner").hidden = !snap.is_demo;
+
+  const FP = window.FamilyPlanLib;
+  const s = FP.computeSummary(snap);
+  document.getElementById("fp-asof-pill").textContent = `As of ${snap.as_of || "local"}`;
+
+  // KPIs
+  const kpiHost = document.getElementById("fp-kpi-grid");
+  kpiHost.innerHTML = "";
+  const kpis = [
+    {
+      label: "Linked Net Worth",
+      val: money(s.linkedNetWorth),
+      sub: s.manualTotal > 0 ? `Incl. manual: ${money(s.totalNetWorthWithManual)}` : `Assets ${money(s.linkedAssets)} − Debt ${money(s.linkedLiabilities)}`,
+    },
+    {
+      label: "Household Cash",
+      val: money(s.checking),
+      sub: s.floorGap >= 0 ? `+${money(s.floorGap)} above ${money(s.floor)} floor` : `${money(s.floorGap)} vs ${money(s.floor)} floor`,
+    },
+    {
+      label: "Invested (IRA + Tax)",
+      val: money(s.investedTotal),
+      sub: `IRA ${money(s.ira)} · Tax ${money(s.taxable)}`,
+    },
+    {
+      label: "Monthly Card MTD",
+      val: money(s.cardSpent),
+      sub: s.cardCap > 0 ? `Cap ${money(s.cardCap)} (ex-one-offs ${money(s.cardSpentExOneOffs)})` : "No cap set",
+    },
+  ];
+  for (const k of kpis) {
+    kpiHost.appendChild(el("div", { class: "kpi-box" },
+      el("div", { class: "kpi-label", text: k.label }),
+      el("div", { class: "kpi-val", text: k.val }),
+      el("div", { class: "kpi-sub", text: k.sub })
+    ));
+  }
+
+  // Trackers
+  const trHost = document.getElementById("fp-trackers-grid");
+  trHost.innerHTML = "";
+  const floorPct = Math.min(100, Math.max(0, (s.checking / Math.max(1, s.floor)) * 100));
+  trHost.appendChild(el("div", { class: "tracker-box" },
+    el("div", { class: "tracker-head" },
+      el("span", { class: "tracker-title", text: "Cash Floor / Buffer" }),
+      el("span", { class: `pill ${s.floorGap >= 0 ? "ok" : "warn"}`, text: s.floorGap >= 0 ? `+${money(s.floorGap)}` : money(s.floorGap) })
+    ),
+    el("div", { class: "progress-bar" },
+      el("div", { class: `progress-fill ${s.floorGap < 0 ? "warn" : ""}`, style: `width:${floorPct.toFixed(1)}%` })
+    ),
+    el("p", { class: "note", text: `Checking ${moneyExact(s.checking)} vs Floor ${money(s.floor)}.` })
+  ));
+
+  const cardPct = s.cardCap > 0 ? Math.min(100, Math.max(0, (s.cardSpentExOneOffs / s.cardCap) * 100)) : 0;
+  const cardOver = s.cardCap > 0 && s.cardSpentExOneOffs > s.cardCap;
+  trHost.appendChild(el("div", { class: "tracker-box" },
+    el("div", { class: "tracker-head" },
+      el("span", { class: "tracker-title", text: "Monthly Card Cap (ex-one-offs)" }),
+      el("span", {
+        class: `pill ${cardOver ? "warn" : "ok"}`,
+        text: s.cardCap > 0 ? (cardOver ? `Over by ${money(Math.abs(s.cardVarianceExOneOffs))}` : `${money(s.cardVarianceExOneOffs)} left`) : "No cap",
+      })
+    ),
+    el("div", { class: "progress-bar" },
+      el("div", { class: `progress-fill ${cardOver ? "warn" : ""}`, style: `width:${cardPct.toFixed(1)}%` })
+    ),
+    el("p", { class: "note", text: `Ex-one-offs ${moneyExact(s.cardSpentExOneOffs)} (total MTD ${moneyExact(s.cardSpent)}) vs Cap ${money(s.cardCap)}.` })
+  ));
+
+  // Accounts table
+  const accBody = document.querySelector("#fp-accounts-table tbody");
+  accBody.innerHTML = "";
+  for (const a of (snap.accounts || [])) {
+    const excluded = a.include_in_household_net_worth === false;
+    accBody.appendChild(el("tr", {},
+      el("td", { text: a.label + (excluded ? " (excluded)" : "") }),
+      el("td", { text: a.class === "liability" ? "Liability" : (a.account_type || a.class || "Account") }),
+      el("td", { class: "num", text: a.class === "liability" ? `-${moneyExact(a.current)}` : moneyExact(a.current) })
+    ));
+  }
+
+  // Optional Manual Assets (editable locally on phone)
+  const manHost = document.getElementById("fp-manual-assets-wrap");
+  manHost.innerHTML = "";
+  if (Array.isArray(snap.manual_assets) && snap.manual_assets.length) {
+    manHost.appendChild(el("h3", { text: "Optional Manual Assets (saved only on this device)" }));
+    const grid = el("div", { class: "grid-2" });
+    for (const m of snap.manual_assets) {
+      const inp = el("input", {
+        type: "number",
+        inputmode: "decimal",
+        step: "1000",
+        placeholder: "Not entered",
+        value: m.value != null ? String(m.value) : "",
+      });
+      inp.addEventListener("change", () => {
+        m.value = inp.value === "" ? null : Number(inp.value);
+        FP.saveStoredSnapshot(snap);
+        renderFamilyPlan();
+      });
+      grid.appendChild(el("label", {}, m.label, inp));
+    }
+    manHost.appendChild(grid);
+  }
+
+  // Sub-ledgers (if present)
+  const subCard = document.getElementById("fp-subledger-card");
+  if (Array.isArray(snap.sub_ledgers) && snap.sub_ledgers.length) {
+    subCard.hidden = false;
+    const subBody = document.querySelector("#fp-subledger-table tbody");
+    subBody.innerHTML = "";
+    for (const row of snap.sub_ledgers) {
+      const diff = (Number(row.current) || 0) - (Number(row.principal) || 0);
+      const pct = row.pct_vs_principal != null ? ` (${row.pct_vs_principal >= 0 ? "+" : ""}${Number(row.pct_vs_principal).toFixed(1)}%)` : "";
+      subBody.appendChild(el("tr", {},
+        el("td", { text: row.name }),
+        el("td", { class: "num", text: moneyExact(row.principal) }),
+        el("td", { class: "num", text: moneyExact(row.current) }),
+        el("td", { class: "num", text: `${diff >= 0 ? "+" : ""}${moneyExact(diff)}${pct}` })
+      ));
+    }
+    document.getElementById("fp-subledger-note").textContent = snap.sub_ledger_note || "";
+  } else {
+    subCard.hidden = true;
+  }
+
+  // Savings window quick chips
+  const chipsHost = document.getElementById("fp-window-chips");
+  chipsHost.innerHTML = "";
+  const win = snap.savings_windows || {};
+  const winDefs = [
+    ["trailing_12m", "12m avg"],
+    ["trailing_6m", "6m avg"],
+    ["trailing_3m", "3m avg"],
+  ];
+  for (const [key, lbl] of winDefs) {
+    if (win[key] != null && Number.isFinite(Number(win[key]))) {
+      chipsHost.appendChild(el("button", {
+        type: "button",
+        class: "btn small",
+        text: `${lbl}: ${money(win[key])}/mo`,
+        onclick: () => {
+          fpState.monthlySavings = Math.max(0, Math.round(Number(win[key])));
+          syncFpControlInputs();
+          renderFamilyProjectionOnly();
+        },
+      }));
+    }
+  }
+
+  renderFamilyProjectionOnly();
+}
+
+async function importFamilyJsonText(rawText, statusElId) {
+  try {
+    let parsed = JSON.parse(rawText);
+    if (window.CryptoStore && window.CryptoStore.isEncryptedEnvelope(parsed)) {
+      const pass = await openCryptoModal(
+        "Decrypt Private Snapshot",
+        "This file is AES-GCM encrypted. Enter the passphrase used when exporting it.",
+        "Decrypt & Import"
+      );
+      if (!pass) {
+        setFpStatus(statusElId, "Decryption cancelled.", "");
+        return;
+      }
+      parsed = await window.CryptoStore.decryptPayload(parsed, pass);
+    }
+    const valid = window.FamilyPlanLib.validateSnapshot(parsed);
+    fpState.snapshot = valid;
+    window.FamilyPlanLib.saveStoredSnapshot(valid);
+    initFpControlsFromSnapshot(valid);
+    renderFamilyPlan();
+    setFpStatus("fp-data-status", "Snapshot imported to this device's localStorage.", "ok");
+    setFpStatus("fp-empty-status", "", "");
+  } catch (err) {
+    setFpStatus(statusElId, `Import failed: ${err && err.message ? err.message : String(err)}`, "err");
+  }
+}
+
+function downloadJsonFile(obj, filename) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ---------------- Tabs & Theme ---------------- */
+
+function setActiveTab(tab) {
+  state.activeTab = tab === "family" ? "family" : "options";
+  try { localStorage.setItem(TAB_KEY, state.activeTab); } catch { /* ignore */ }
+  const isOpt = state.activeTab === "options";
+  document.getElementById("tab-options").hidden = !isOpt;
+  document.getElementById("tab-family").hidden = isOpt;
+  const bOpt = document.getElementById("tab-btn-options");
+  const bFam = document.getElementById("tab-btn-family");
+  bOpt.classList.toggle("active", isOpt);
+  bOpt.setAttribute("aria-selected", String(isOpt));
+  bFam.classList.toggle("active", !isOpt);
+  bFam.setAttribute("aria-selected", String(!isOpt));
+  if (!isOpt) renderFamilyPlan();
 }
 
 function initTheme() {
-  let mode = "system";
-  try { mode = localStorage.getItem("oa-theme") || "system"; } catch { /* ignore */ }
+  const saved = localStorage.getItem("oa-theme");
+  const prefersLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+  const mode = saved || (prefersLight ? "light" : "dark");
   applyTheme(mode);
 }
 
-function cycleTheme() {
-  const hasL = document.body.classList.contains("theme-light");
-  const hasD = document.body.classList.contains("theme-dark");
-  if (!hasL && !hasD) applyTheme("dark");
-  else if (hasD) applyTheme("light");
-  else applyTheme("system");
-  refreshComputed();
+function applyTheme(mode) {
+  document.body.classList.toggle("theme-light", mode === "light");
+  const meta = document.getElementById("theme-color-meta");
+  if (meta) meta.setAttribute("content", mode === "light" ? "#f3f5f8" : "#0C1520");
+  document.getElementById("theme-toggle").textContent = mode === "light" ? "Dark" : "Light";
 }
 
+function cycleTheme() {
+  const next = document.body.classList.contains("theme-light") ? "dark" : "light";
+  try { localStorage.setItem("oa-theme", next); } catch { /* ignore */ }
+  applyTheme(next);
+  refreshComputed();
+  if (fpState.snapshot) renderFamilyProjectionOnly();
+}
+
+/* ---------------- Bindings & Boot ---------------- */
+
 function bind() {
-  const bindVal = (id, key) => {
-    const n = document.getElementById(id);
-    n.addEventListener("input", () => { state[key] = n.value; if (key === "ticker") refreshLegsHeading(); refreshComputed(); });
-  };
-  bindVal("ticker", "ticker");
-  bindVal("spot", "spot");
-  bindVal("rate", "rate");
-  bindVal("globalIv", "globalIv");
-  bindVal("rangePct", "rangePct");
+  // Tabs
+  document.getElementById("tab-btn-options").addEventListener("click", () => setActiveTab("options"));
+  document.getElementById("tab-btn-family").addEventListener("click", () => setActiveTab("family"));
+
+  // Options Lab inputs
+  document.getElementById("ticker").addEventListener("input", (e) => {
+    state.ticker = e.target.value.toUpperCase();
+    refreshComputed();
+  });
+  document.getElementById("spot").addEventListener("input", (e) => { state.spot = e.target.value; refreshComputed(); });
+  document.getElementById("rate").addEventListener("input", (e) => { state.rate = e.target.value; refreshComputed(); });
+  document.getElementById("globalIv").addEventListener("input", (e) => { state.globalIv = e.target.value; refreshComputed(); });
+  document.getElementById("rangePct").addEventListener("input", (e) => { state.rangePct = e.target.value; refreshComputed(); });
   document.getElementById("preset").addEventListener("change", (e) => applyPreset(e.target.value));
   document.getElementById("ivShiftRange").addEventListener("input", (e) => {
     state.ivShift = e.target.value;
@@ -1118,6 +1769,7 @@ function bind() {
     refreshComputed();
   });
   document.getElementById("imply-iv").addEventListener("click", implyAll);
+  document.getElementById("fetch-all-legs").addEventListener("click", fetchAllLegs);
   document.getElementById("add-leg").addEventListener("click", () => {
     if (state.legs.length >= 8) return;
     state.legs = [...state.legs, blankLeg()];
@@ -1128,9 +1780,160 @@ function bind() {
     state.evalFrac = Number(e.target.value) / 1000;
     refreshComputed();
   });
+  document.getElementById("save-strategy-btn").addEventListener("click", saveCurrentStrategy);
   document.getElementById("export-json").addEventListener("click", exportJson);
   document.getElementById("import-json").addEventListener("click", importJson);
   document.getElementById("theme-toggle").addEventListener("click", cycleTheme);
+
+  // MarketData Settings Modal
+  document.getElementById("md-settings-btn").addEventListener("click", openMdModal);
+  document.getElementById("md-modal-close").addEventListener("click", closeMdModal);
+  document.getElementById("md-modal").addEventListener("click", (e) => {
+    if (e.target.id === "md-modal") closeMdModal();
+  });
+  document.getElementById("md-token-toggle").addEventListener("click", () => {
+    const inp = document.getElementById("md-token-input");
+    const btn = document.getElementById("md-token-toggle");
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    btn.textContent = show ? "Hide" : "Show";
+  });
+  document.getElementById("md-token-save").addEventListener("click", () => {
+    const val = document.getElementById("md-token-input").value.trim();
+    window.MarketDataLib.setToken(val);
+    updateMarketDataBanner();
+    setMdModalStatus(val ? "Token saved locally in this browser." : "Token cleared.", "ok");
+  });
+  document.getElementById("md-token-clear").addEventListener("click", () => {
+    document.getElementById("md-token-input").value = "";
+    window.MarketDataLib.clearToken();
+    updateMarketDataBanner();
+    setMdModalStatus("Token cleared from localStorage.", "");
+  });
+  document.getElementById("md-token-test").addEventListener("click", async () => {
+    const val = document.getElementById("md-token-input").value.trim();
+    setMdModalStatus("Testing connection to api.marketdata.app...", "");
+    const res = await window.MarketDataLib.testConnection(val);
+    setMdModalStatus(res.message, res.ok ? "ok" : "err");
+  });
+
+  // Passphrase modal
+  document.getElementById("crypto-modal-close").addEventListener("click", () => closeCryptoModal(null));
+  document.getElementById("crypto-pass-cancel").addEventListener("click", () => closeCryptoModal(null));
+  document.getElementById("crypto-pass-submit").addEventListener("click", () => {
+    const val = document.getElementById("crypto-pass-input").value;
+    if (!val || val.length < 4) {
+      const st = document.getElementById("crypto-modal-status");
+      st.textContent = "Passphrase must be at least 4 characters.";
+      st.className = "status err";
+      st.hidden = false;
+      return;
+    }
+    closeCryptoModal(val);
+  });
+
+  // Family Plan onboarding & actions
+  const handleFile = (inputEl, statusId) => {
+    inputEl.addEventListener("change", () => {
+      const f = inputEl.files && inputEl.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        importFamilyJsonText(String(reader.result || ""), statusId);
+        inputEl.value = "";
+      };
+      reader.readAsText(f);
+    });
+  };
+  handleFile(document.getElementById("fp-file-input"), "fp-empty-status");
+  handleFile(document.getElementById("fp-replace-file"), "fp-data-status");
+
+  document.getElementById("fp-toggle-paste").addEventListener("click", () => {
+    const w = document.getElementById("fp-paste-wrap");
+    w.hidden = !w.hidden;
+  });
+  document.getElementById("fp-paste-import-btn").addEventListener("click", () => {
+    importFamilyJsonText(document.getElementById("fp-paste-box").value, "fp-empty-status");
+  });
+  document.getElementById("fp-load-demo").addEventListener("click", () => {
+    const demo = window.FamilyPlanLib.createGenericDemoSnapshot();
+    fpState.snapshot = demo;
+    window.FamilyPlanLib.saveStoredSnapshot(demo);
+    initFpControlsFromSnapshot(demo);
+    renderFamilyPlan();
+  });
+  const clearFp = () => {
+    fpState.snapshot = null;
+    window.FamilyPlanLib.clearStoredSnapshot();
+    setFpStatus("fp-empty-status", "Local Family Plan data cleared.", "ok");
+    renderFamilyPlan();
+  };
+  document.getElementById("fp-exit-demo").addEventListener("click", clearFp);
+  document.getElementById("fp-clear-data").addEventListener("click", clearFp);
+
+  // Family Plan projection controls
+  document.querySelectorAll(".pill-btn[data-goal]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      fpState.target = Number(btn.getAttribute("data-goal")) || 1000000;
+      syncFpControlInputs();
+      renderFamilyProjectionOnly();
+    });
+  });
+  document.getElementById("fp-target").addEventListener("input", (e) => {
+    fpState.target = Math.max(10000, Number(e.target.value) || 1000000);
+    renderFamilyProjectionOnly();
+  });
+  document.getElementById("fp-return").addEventListener("input", (e) => {
+    fpState.annualReturn = (Number(e.target.value) || 7) / 100;
+    document.getElementById("fp-return-val").textContent = `${(fpState.annualReturn * 100).toFixed(1)}%`;
+    renderFamilyProjectionOnly();
+  });
+  document.getElementById("fp-savings").addEventListener("input", (e) => {
+    fpState.monthlySavings = Math.max(0, Number(e.target.value) || 0);
+    document.getElementById("fp-savings-val").textContent = money(fpState.monthlySavings);
+    renderFamilyProjectionOnly();
+  });
+  document.getElementById("fp-horizon").addEventListener("input", (e) => {
+    fpState.horizonYears = Math.max(1, Number(e.target.value) || 15);
+    document.getElementById("fp-horizon-val").textContent = `${fpState.horizonYears} yrs`;
+    renderFamilyProjectionOnly();
+  });
+  document.getElementById("fp-drag").addEventListener("input", (e) => {
+    fpState.inflationTaxDrag = Math.max(0, Number(e.target.value) || 0) / 100;
+    document.getElementById("fp-drag-val").textContent = `${(fpState.inflationTaxDrag * 100).toFixed(2)}%`;
+    renderFamilyProjectionOnly();
+  });
+  document.getElementById("fp-inc-floor").addEventListener("change", (e) => {
+    fpState.includeCheckingAboveFloor = e.target.checked;
+    renderFamilyProjectionOnly();
+  });
+  document.getElementById("fp-inc-ira").addEventListener("change", (e) => {
+    fpState.includeIra = e.target.checked;
+    renderFamilyProjectionOnly();
+  });
+
+  // Export plain & encrypted JSON
+  document.getElementById("fp-export-plain").addEventListener("click", () => {
+    if (!fpState.snapshot) return;
+    downloadJsonFile(fpState.snapshot, `family-plan-${fpState.snapshot.as_of || "snapshot"}.json`);
+    setFpStatus("fp-data-status", "Downloaded plain JSON snapshot.", "ok");
+  });
+  document.getElementById("fp-export-enc").addEventListener("click", async () => {
+    if (!fpState.snapshot || !window.CryptoStore) return;
+    const pass = await openCryptoModal(
+      "Encrypt Snapshot Backup",
+      "Choose a passphrase to encrypt this snapshot with AES-GCM (PBKDF2-SHA256) before downloading.",
+      "Encrypt & Download"
+    );
+    if (!pass) return;
+    try {
+      const env = await window.CryptoStore.encryptPayload(fpState.snapshot, pass);
+      downloadJsonFile(env, `family-plan-${fpState.snapshot.as_of || "snapshot"}.encrypted.json`);
+      setFpStatus("fp-data-status", "Downloaded AES-GCM encrypted JSON snapshot.", "ok");
+    } catch (err) {
+      setFpStatus("fp-data-status", `Encryption failed: ${err && err.message ? err.message : String(err)}`, "err");
+    }
+  });
 }
 
 function boot() {
@@ -1140,7 +1943,19 @@ function boot() {
   document.getElementById("preset-note").textContent = PRESET_NOTE;
   syncMarketInputs();
   renderLegsEditor();
+  renderSavedStrategies();
+  updateMarketDataBanner();
   bind();
+
+  // Restore stored Family Plan snapshot if present (always empty on fresh install)
+  if (window.FamilyPlanLib) {
+    const stored = window.FamilyPlanLib.loadStoredSnapshot();
+    if (stored) {
+      fpState.snapshot = stored;
+      initFpControlsFromSnapshot(stored);
+    }
+  }
+
   const params = new URLSearchParams(window.location.search);
   const qp = params.get("preset");
   if (qp && PRESET_OPTIONS.some((o) => o.value === qp)) {
@@ -1148,6 +1963,11 @@ function boot() {
   } else {
     refreshComputed();
   }
+
+  const savedTab = localStorage.getItem(TAB_KEY);
+  const qTab = params.get("tab");
+  setActiveTab(qTab || savedTab || "options");
+
   setInterval(() => { state.nowMs = Date.now(); refreshComputed(); }, 15000);
 
   const standalone = window.navigator.standalone === true ||

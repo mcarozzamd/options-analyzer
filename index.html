@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#0C1520" id="theme-color-meta">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Options Analyzer">
+  <meta name="apple-mobile-web-app-title" content="Options &amp; Plan">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="description" content="Option risk profile analyzer — today, an evaluation date, and P/L at first expiration. European Black-Scholes approximation; no live quotes. Analysis tool only, not trade advice.">
-  <title>Options Analyzer</title>
+  <meta name="description" content="Unified Options Lab with MarketData.app live Greeks/IV auto-fetch and local-only Family Financial Plan &amp; Projection Calculator.">
+  <title>Options &amp; Plan</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
@@ -20,28 +20,48 @@
     <div class="brand">
       <img class="brand-icon" src="./icons/apple-touch-icon.png" alt="" width="36" height="36">
       <div>
-        <h1>Options Analyzer</h1>
+        <h1>Options &amp; Plan</h1>
         <p class="asof" id="asof"></p>
       </div>
     </div>
-    <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">Theme</button>
+    <div class="header-actions">
+      <button type="button" id="md-settings-btn" class="icon-btn" aria-label="Market Data Settings" title="MarketData.app API Settings">
+        <span class="status-dot" id="md-dot" aria-hidden="true"></span>
+        <span>Data Key</span>
+      </button>
+      <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle color theme">Theme</button>
+    </div>
   </header>
 
-  <main class="wrap">
+  <nav class="tab-bar" role="tablist" aria-label="App sections">
+    <div class="tab-bar-inner">
+      <button type="button" role="tab" id="tab-btn-options" class="tab-btn active" aria-selected="true" aria-controls="tab-options" data-tab="options">
+        Options Lab
+      </button>
+      <button type="button" role="tab" id="tab-btn-family" class="tab-btn" aria-selected="false" aria-controls="tab-family" data-tab="family">
+        Family Plan
+      </button>
+    </div>
+  </nav>
+
+  <!-- ==================== TAB 1: OPTIONS LAB ==================== -->
+  <main class="wrap tab-panel" id="tab-options" role="tabpanel" aria-labelledby="tab-btn-options">
     <aside class="callout info" role="note">
       <strong>Not trade advice.</strong>
-      Analysis tool for education and what-if work. Pricing is a European Black-Scholes approximation (no dividends). No live market data — enter spot, IV, and fills yourself. Clock = now; expirations settle 4:00 PM America/New_York.
+      Educational what-if analyzer using European Black-Scholes (no dividends). Connect a free <strong>MarketData.app</strong> key in <em>Data Key</em> to auto-fill spot, bid/ask/mid, IV, and Greeks from ticker + expiration + strike — or enter values manually offline. Expirations settle 4:00 PM ET.
     </aside>
+
+    <div id="md-banner" class="md-banner" hidden></div>
 
     <section class="card" id="market-section">
       <h2>Market</h2>
       <div class="grid-2" id="market-grid">
-        <label>Ticker <input id="ticker" type="text" autocomplete="off" spellcheck="false"></label>
+        <label>Ticker <input id="ticker" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. TSLA"></label>
         <label>Underlying price <input id="spot" type="number" inputmode="decimal" step="0.01"></label>
         <label>Risk-free rate % <input id="rate" type="number" inputmode="decimal" step="0.1"></label>
         <label>Global IV % <input id="globalIv" type="number" inputmode="decimal" step="0.1"></label>
         <label>Chart range ±% <input id="rangePct" type="number" inputmode="decimal" step="1"></label>
-        <label>Screenshot preset
+        <label>Sample preset
           <select id="preset"></select>
         </label>
       </div>
@@ -59,9 +79,12 @@
     <section class="card" id="legs-section">
       <div class="section-head">
         <h2 id="legs-heading">Legs</h2>
-        <button type="button" id="add-leg" class="btn primary">Add leg</button>
+        <div class="btn-group">
+          <button type="button" id="fetch-all-legs" class="btn">Fetch All Legs</button>
+          <button type="button" id="add-leg" class="btn primary">Add leg</button>
+        </div>
       </div>
-      <p class="note">Quantity is contracts (×100 shares). Optional per-leg IV% overrides global; IV shift adds to every leg. Blue curve = P/L at earliest expiration (4pm ET); longer legs marked with Black-Scholes at that instant.</p>
+      <p class="note">Enter <strong>Ticker</strong> above, then each leg's <strong>Expiration</strong>, <strong>Strike</strong>, and <strong>Call/Put</strong> and tap <strong>Fetch</strong> to auto-fill Spot, Mid, IV%, and Greeks. Quantity is contracts (×100 shares). Blue curve = P/L at earliest expiration (4pm ET).</p>
       <div id="legs-editor"></div>
       <p class="status" id="status" hidden></p>
     </section>
@@ -100,17 +123,20 @@
 
     <section class="card" id="greeks-section">
       <h2>Per-leg Greeks (now)</h2>
+      <p class="note" id="greeks-source-note"></p>
       <div class="table-wrap">
         <table class="data compact" id="greeks-table">
           <thead>
             <tr>
               <th>Leg</th>
+              <th class="num">Bid/Ask</th>
               <th class="num">Mid</th>
               <th class="num">IV%</th>
               <th class="num">Delta</th>
               <th class="num">Gamma</th>
               <th class="num">Theta/d</th>
               <th class="num">Vega</th>
+              <th class="num">Rho</th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -118,26 +144,247 @@
       </div>
     </section>
 
+    <section class="card" id="saved-strategies-section">
+      <h2>Saved strategies (this device)</h2>
+      <p class="note">Save calendar or spread setups locally in your phone's browser storage for 1-tap reload.</p>
+      <div class="save-row">
+        <input id="strategy-name" type="text" placeholder="e.g. TSLA 400 Mar/Feb Calendar" autocomplete="off">
+        <button type="button" id="save-strategy-btn" class="btn primary">Save</button>
+      </div>
+      <div id="saved-strategies-list" class="saved-list"></div>
+    </section>
+
     <section class="card" id="export-section">
-      <h2>Export / import</h2>
-      <p class="note">Positions live in this page while you work. Paste JSON here to save or restore a book of legs (up to 8).</p>
+      <h2>Export / import JSON</h2>
+      <p class="note">Copy or paste JSON to share or back up a book of legs (up to 8).</p>
       <div class="toolbar">
         <button type="button" id="export-json" class="btn primary">Export JSON</button>
         <button type="button" id="import-json" class="btn">Import JSON</button>
       </div>
-      <textarea id="jsonBox" rows="8" spellcheck="false" placeholder='{"ticker":"TSLA","spot":362,"rate":4,"globalIv":55,"rangePct":25,"legs":[...]}'></textarea>
+      <textarea id="jsonBox" rows="7" spellcheck="false" placeholder='{"ticker":"TSLA","spot":385,"rate":4,"globalIv":50,"rangePct":25,"legs":[...]}'></textarea>
     </section>
 
     <section class="card" id="limits-section">
       <h2>Limits</h2>
-      <p class="note">European Black-Scholes (no early exercise, no dividend yield). No live quotes. Expirations at 4:00 PM ET. Unlimited max loss only when net short calls remain (net call qty &lt; 0); downside always bounded at S=0. P(PROFIT) sums lognormal probability over profitable first-expiration intervals — an estimate, not a forecast. Entry below intrinsic cannot imply a positive IV.</p>
+      <p class="note">European Black-Scholes (no early exercise, no dividend yield). MarketData.app free tier is 100 credits/day (24h delayed); Starter tier is 15-min delayed. Expirations at 4:00 PM ET. Unlimited max loss only when net short calls remain (net call qty &lt; 0). P(PROFIT) is a lognormal estimate, not a forecast.</p>
     </section>
-
-    <p class="install-hint" id="install-hint" hidden>
-      On iPhone: open this page in Safari, tap Share, then <strong>Add to Home Screen</strong>.
-    </p>
   </main>
 
+  <!-- ==================== TAB 2: FAMILY PLAN ==================== -->
+  <main class="wrap tab-panel" id="tab-family" role="tabpanel" aria-labelledby="tab-btn-family" hidden>
+    <!-- Empty state onboarding (default in public repo) -->
+    <section class="card" id="fp-empty-card">
+      <h2>Family Plan — Private Local Shell</h2>
+      <p class="note">
+        <strong>Zero personal data is stored in this public app.</strong> Your financial snapshot stays strictly in this device's local storage and is never uploaded anywhere.
+      </p>
+      <div class="toolbar">
+        <label class="btn primary file-btn">
+          Import Private Snapshot (.json)
+          <input type="file" id="fp-file-input" accept=".json,application/json" hidden>
+        </label>
+        <button type="button" id="fp-toggle-paste" class="btn">Paste JSON</button>
+        <button type="button" id="fp-load-demo" class="btn">Load Generic Demo Data</button>
+      </div>
+      <div id="fp-paste-wrap" class="paste-wrap" hidden>
+        <textarea id="fp-paste-box" rows="7" spellcheck="false" placeholder="Paste plain or AES-GCM encrypted snapshot JSON here..."></textarea>
+        <div class="toolbar">
+          <button type="button" id="fp-paste-import-btn" class="btn primary">Import Pasted JSON</button>
+        </div>
+      </div>
+      <p class="status" id="fp-empty-status" hidden></p>
+    </section>
+
+    <!-- Loaded dashboard -->
+    <div id="fp-dashboard" hidden>
+      <aside class="callout warn-callout" id="fp-demo-banner" hidden>
+        <div class="banner-row">
+          <div>
+            <strong>Generic Demo Data</strong> — Clearly fake round numbers for previewing the calculator.
+          </div>
+          <button type="button" id="fp-exit-demo" class="btn">Clear Demo</button>
+        </div>
+      </aside>
+
+      <section class="card" id="fp-overview-card">
+        <div class="section-head">
+          <h2>Household Overview</h2>
+          <span class="pill ok" id="fp-asof-pill"></span>
+        </div>
+        <div class="kpi-grid" id="fp-kpi-grid"></div>
+      </section>
+
+      <section class="card" id="fp-trackers-card">
+        <h2>Cash Floor &amp; Monthly Card Cap</h2>
+        <div class="grid-2" id="fp-trackers-grid"></div>
+      </section>
+
+      <section class="card" id="fp-accounts-card">
+        <h2>Account Buckets</h2>
+        <div class="table-wrap">
+          <table class="data" id="fp-accounts-table">
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th>Type</th>
+                <th class="num">Balance</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div id="fp-manual-assets-wrap" class="manual-wrap"></div>
+      </section>
+
+      <section class="card" id="fp-subledger-card" hidden>
+        <h2>Sub-Ledger</h2>
+        <div class="table-wrap">
+          <table class="data" id="fp-subledger-table">
+            <thead>
+              <tr>
+                <th>Member</th>
+                <th class="num">Principal</th>
+                <th class="num">Current</th>
+                <th class="num">vs Principal</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="note" id="fp-subledger-note"></p>
+      </section>
+
+      <section class="card" id="fp-proj-card">
+        <h2>Interactive Multi-Year Projection</h2>
+        <p class="note">Compounds invested balances monthly at the selected annual return and adds monthly savings. Adjust any slider to explore Bear / Base / Bull paths and real (inflation/tax-adjusted) purchasing power.</p>
+
+        <div class="goal-pills">
+          <button type="button" class="btn pill-btn" data-goal="1000000">$1M Liquid Goal</button>
+          <button type="button" class="btn pill-btn" data-goal="3000000">$3M Retirement Goal</button>
+          <div id="fp-window-chips" class="window-chips"></div>
+        </div>
+
+        <div class="grid-2 proj-controls">
+          <label>Target Goal ($)
+            <input id="fp-target" type="number" inputmode="decimal" step="50000" min="10000">
+          </label>
+          <label>Expected Return (% / yr): <strong id="fp-return-val">10.0%</strong>
+            <input id="fp-return" type="range" min="2" max="35" step="0.5">
+          </label>
+          <label>Monthly Savings ($ / mo): <strong id="fp-savings-val">$5,000</strong>
+            <input id="fp-savings" type="range" min="0" max="20000" step="100">
+          </label>
+          <label>Horizon (Years): <strong id="fp-horizon-val">15 yrs</strong>
+            <input id="fp-horizon" type="range" min="3" max="30" step="1">
+          </label>
+          <label>Inflation / Tax Drag (%): <strong id="fp-drag-val">2.5%</strong>
+            <input id="fp-drag" type="range" min="0" max="6" step="0.25">
+          </label>
+          <div class="check-stack">
+            <label class="check-label">
+              <input id="fp-inc-floor" type="checkbox" checked>
+              <span>Include checking above floor</span>
+            </label>
+            <label class="check-label">
+              <input id="fp-inc-ira" type="checkbox" checked>
+              <span>Include IRA in starting invested pile</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="scenario-cards" id="fp-scenario-cards"></div>
+
+        <div id="fp-chart" class="chart-wrap"></div>
+        <p class="note" id="fp-chart-readout">Hover or tap the chart to inspect any year.</p>
+
+        <hr class="divider">
+        <h3>Goal Arrival Sensitivity Table</h3>
+        <div class="table-wrap">
+          <table class="data" id="fp-sensitivity-table">
+            <thead>
+              <tr>
+                <th>Annual Return</th>
+                <th class="num">Months</th>
+                <th class="num">Estimated Arrival</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card" id="fp-data-card">
+        <h2>Private Data &amp; Encrypted Backup</h2>
+        <p class="note">Stored only in this browser's <code>localStorage</code>. Export an AES-GCM passphrase-encrypted backup to move snapshots safely across devices.</p>
+        <div class="toolbar">
+          <button type="button" id="fp-export-plain" class="btn">Export Plain JSON</button>
+          <button type="button" id="fp-export-enc" class="btn primary">Export Encrypted JSON</button>
+          <label class="btn file-btn">
+            Replace Snapshot (.json)
+            <input type="file" id="fp-replace-file" accept=".json,application/json" hidden>
+          </label>
+          <button type="button" id="fp-clear-data" class="btn danger-btn">Clear Local Data</button>
+        </div>
+        <p class="status" id="fp-data-status" hidden></p>
+      </section>
+    </div>
+  </main>
+
+  <p class="install-hint" id="install-hint" hidden>
+    On iPhone: open this page in Safari, tap Share, then <strong>Add to Home Screen</strong>.
+  </p>
+
+  <!-- ==================== MARKETDATA SETTINGS MODAL ==================== -->
+  <div class="modal-backdrop" id="md-modal" hidden role="dialog" aria-modal="true" aria-labelledby="md-modal-title">
+    <div class="modal-card">
+      <div class="section-head">
+        <h2 id="md-modal-title">MarketData.app Settings</h2>
+        <button type="button" id="md-modal-close" class="icon-btn" aria-label="Close settings">✕</button>
+      </div>
+      <p class="note">
+        Paste your MarketData.app API token once. It is stored <strong>only in this device's localStorage</strong> and sent directly to <code>api.marketdata.app</code> — never to any proxy or repository.
+      </p>
+      <p class="note">
+        Need a free key (100 credits/day, 24h delayed)?
+        <a href="https://www.marketdata.app/dashboard/" target="_blank" rel="noopener noreferrer">Get free MarketData.app token →</a>
+      </p>
+      <label class="modal-field">API Token
+        <div class="token-row">
+          <input id="md-token-input" type="password" autocomplete="off" spellcheck="false" placeholder="Paste MarketData.app token...">
+          <button type="button" id="md-token-toggle" class="btn">Show</button>
+        </div>
+      </label>
+      <div class="toolbar">
+        <button type="button" id="md-token-save" class="btn primary">Save Token</button>
+        <button type="button" id="md-token-test" class="btn">Test Connection</button>
+        <button type="button" id="md-token-clear" class="btn danger-btn">Clear</button>
+      </div>
+      <p class="status" id="md-modal-status" hidden></p>
+    </div>
+  </div>
+
+  <!-- ==================== PASSPHRASE MODAL (AES-GCM) ==================== -->
+  <div class="modal-backdrop" id="crypto-modal" hidden role="dialog" aria-modal="true" aria-labelledby="crypto-modal-title">
+    <div class="modal-card">
+      <div class="section-head">
+        <h2 id="crypto-modal-title">Passphrase</h2>
+        <button type="button" id="crypto-modal-close" class="icon-btn" aria-label="Close">✕</button>
+      </div>
+      <p class="note" id="crypto-modal-desc"></p>
+      <label class="modal-field">Passphrase
+        <input id="crypto-pass-input" type="password" autocomplete="off" placeholder="Enter passphrase (min 4 chars)">
+      </label>
+      <div class="toolbar">
+        <button type="button" id="crypto-pass-submit" class="btn primary">Continue</button>
+        <button type="button" id="crypto-pass-cancel" class="btn">Cancel</button>
+      </div>
+      <p class="status" id="crypto-modal-status" hidden></p>
+    </div>
+  </div>
+
+  <script src="./marketdata.js" defer></script>
+  <script src="./crypto-store.js" defer></script>
+  <script src="./family-plan.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
 </html>
