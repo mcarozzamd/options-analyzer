@@ -8,12 +8,12 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Options &amp; Plan">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="description" content="Unified Options Lab with MarketData.app live Greeks/IV auto-fetch and local-only Family Financial Plan &amp; Projection Calculator.">
+  <meta name="description" content="Unified Options Lab with free CBOE delayed quotes and option chains (no key) plus optional MarketData.app, and a local-only Family Financial Plan &amp; Projection Calculator.">
   <title>Options &amp; Plan</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=6">
 </head>
 <body>
   <header class="app-header">
@@ -48,7 +48,7 @@
   <main class="wrap tab-panel" id="tab-options" role="tabpanel" aria-labelledby="tab-btn-options">
     <aside class="callout info" role="note">
       <strong>Not trade advice.</strong>
-      Educational what-if analyzer using European Black-Scholes (no dividends). Connect a free <strong>MarketData.app</strong> key in <em>Data Key</em> to auto-fill spot, bid/ask/mid, IV, and Greeks from ticker + expiration + strike — or enter values manually offline. Expirations settle 4:00 PM ET.
+      Educational what-if analyzer using European Black-Scholes (no dividends). <strong>Instant Free Backup (No Key Needed):</strong> Fetch uses <strong>CBOE Delayed</strong> quotes and option chains automatically. A <strong>MarketData.app</strong> key in <em>Data Key</em> is optional and is used first when saved. Expirations settle 4:00 PM ET.
     </aside>
 
     <div id="md-banner" class="md-banner" hidden></div>
@@ -166,7 +166,7 @@
 
     <section class="card" id="limits-section">
       <h2>Limits</h2>
-      <p class="note">European Black-Scholes (no early exercise, no dividend yield). MarketData.app free tier is 100 credits/day (24h delayed); Starter tier is 15-min delayed. Expirations at 4:00 PM ET. Unlimited max loss only when net short calls remain (net call qty &lt; 0). P(PROFIT) is a lognormal estimate, not a forecast.</p>
+      <p class="note">European Black-Scholes (no early exercise, no dividend yield). Without a key, quotes come from CBOE delayed data. MarketData.app free tier is 100 credits/day (24h delayed); Starter tier is 15-min delayed. Expirations at 4:00 PM ET. Unlimited max loss only when net short calls remain (net call qty &lt; 0). P(PROFIT) is a lognormal estimate, not a forecast.</p>
     </section>
   </main>
 
@@ -338,11 +338,14 @@
   <div class="modal-backdrop" id="md-modal" hidden role="dialog" aria-modal="true" aria-labelledby="md-modal-title">
     <div class="modal-card">
       <div class="section-head">
-        <h2 id="md-modal-title">MarketData.app Settings</h2>
+        <h2 id="md-modal-title">Market Data Settings</h2>
         <button type="button" id="md-modal-close" class="icon-btn" aria-label="Close settings">✕</button>
       </div>
       <p class="note">
-        Paste your MarketData.app API token once. It is stored <strong>only in this device's localStorage</strong> and sent directly to <code>api.marketdata.app</code> — never to any proxy or repository.
+        <strong>Instant Free Backup (No Key Needed).</strong> With no key saved, Fetch uses CBOE delayed quotes and full option chains. CBOE only lets its own website read that JSON in a browser, so the ticker is requested through the free, no-signup relay <code>proxy.cors.dev</code>. No token or personal data is sent.
+      </p>
+      <p class="note">
+        Optional: paste your MarketData.app API token once. It is stored <strong>only in this device's localStorage</strong> and sent directly to <code>api.marketdata.app</code> — never to any proxy or repository. If MarketData.app fails, Fetch falls back to the free CBOE feed.
       </p>
       <p class="note">
         Need a free key (100 credits/day, 24h delayed)?
@@ -382,9 +385,10 @@
     </div>
   </div>
 
-  <script src="./marketdata.js" defer></script>
-  <script src="./crypto-store.js" defer></script>
-  <script src="./family-plan.js" defer></script>
-  <script src="./app.js" defer></script>
+  <script src="./marketdata.js?v=6" defer></script>
+  <script src="./backup-feed.js?v=6" defer></script>
+  <script src="./crypto-store.js?v=6" defer></script>
+  <script src="./family-plan.js?v=6" defer></script>
+  <script src="./app.js?v=6" defer></script>
 </body>
 </html>

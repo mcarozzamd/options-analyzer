@@ -1,13 +1,14 @@
 /* Options & Plan service worker — cache the app shell for offline use. */
-const CACHE = "options-plan-v5";
+const CACHE = "options-plan-v6";
 const ASSETS = [
   "./",
   "./index.html",
-  "./styles.css",
-  "./marketdata.js",
-  "./crypto-store.js",
-  "./family-plan.js",
-  "./app.js",
+  "./styles.css?v=6",
+  "./marketdata.js?v=6",
+  "./backup-feed.js?v=6",
+  "./crypto-store.js?v=6",
+  "./family-plan.js?v=6",
+  "./app.js?v=6",
   "./manifest.json",
   "./icons/apple-touch-icon.png",
   "./icons/icon-192.png",

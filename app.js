@@ -17,7 +17,7 @@ const PRESET_OPTIONS = [
 ];
 
 const PRESET_NOTE =
-  "Generic educational demo presets (illustrative $100 underlying). Enter any ticker, expiration, and strike, then tap Fetch to pull live/delayed MarketData.app quotes, IV, and Greeks — or type your own fills offline.";
+  "Generic educational demo presets (illustrative $100 underlying). Enter any ticker, expiration, and strike, then tap Fetch to pull delayed CBOE quotes, IV, and Greeks with no key — or use a saved MarketData.app key, or type your own fills offline.";
 
 function uid() {
   return Math.random().toString(36).slice(2, 10);
@@ -443,6 +443,8 @@ const state = {
   statusKind: "",
   lastFetchUpdatedMs: null,
   lastCreditsRemaining: null,
+  lastDataSource: null,
+  lastFallbackNote: "",
 };
 
 const fpState = {
@@ -714,74 +716,122 @@ function setStatus(msg, kind) {
   p.hidden = !state.status;
 }
 
+function activeSourceLabel() {
+  if (state.lastDataSource === "cboe") return "CBOE Delayed (Free · No Key)";
+  if (state.lastDataSource === "marketdata") return "MarketData.app";
+  const token = window.MarketDataLib ? window.MarketDataLib.getToken() : "";
+  return token ? "MarketData.app" : "CBOE Delayed (Free · No Key)";
+}
+
 function updateMarketDataBanner() {
   const banner = document.getElementById("md-banner");
   const dot = document.getElementById("md-dot");
   const token = window.MarketDataLib ? window.MarketDataLib.getToken() : "";
-  if (dot) dot.classList.toggle("connected", Boolean(token));
+  if (dot) dot.classList.toggle("connected", true);
   if (!banner) return;
 
   banner.innerHTML = "";
   if (state.lastFetchUpdatedMs) {
     banner.hidden = false;
     banner.className = "md-banner live";
-    const creditTxt = state.lastCreditsRemaining != null ? ` · ${state.lastCreditsRemaining} credits left` : "";
+    const creditTxt = state.lastDataSource === "marketdata" && state.lastCreditsRemaining != null
+      ? ` · ${state.lastCreditsRemaining} credits left`
+      : "";
+    const delayTxt = state.lastDataSource === "cboe"
+      ? " · delayed"
+      : " (24h delayed on Free / 15m on Starter)";
+    const fallbackTxt = state.lastFallbackNote ? ` · ${state.lastFallbackNote}` : "";
     banner.appendChild(el("span", {
-      text: `Data as of ${formatStamp(state.lastFetchUpdatedMs)} (24h delayed on Free / 15m on Starter)${creditTxt}`,
+      text: `Source: ${activeSourceLabel()} · Data as of ${formatStamp(state.lastFetchUpdatedMs)}${delayTxt}${creditTxt}${fallbackTxt}`,
     }));
   } else if (!token) {
     banner.hidden = false;
-    banner.className = "md-banner";
+    banner.className = "md-banner live";
     banner.appendChild(el("span", {
-      text: "Offline / manual mode — local Black-Scholes Greeks active. Add a free MarketData.app key to auto-fill spot, IV & Greeks.",
+      text: "Instant Free Backup (No Key Needed) — Source: CBOE Delayed (Free · No Key). Fetch fills spot, bid/ask/mid, IV, and Greeks without a MarketData.app key.",
     }));
     banner.appendChild(el("button", {
       type: "button",
       class: "btn small",
-      text: "Connect Key",
+      text: "Data Key",
       onclick: openMdModal,
     }));
   } else {
-    banner.hidden = true;
+    banner.hidden = false;
+    banner.className = "md-banner";
+    banner.appendChild(el("span", {
+      text: "Source: MarketData.app key saved. If MarketData.app fails, Fetch falls back to CBOE Delayed (Free · No Key).",
+    }));
   }
 }
 
-async function fetchSingleLeg(leg, btnEl) {
-  if (!window.MarketDataLib) return;
-  const token = window.MarketDataLib.getToken();
-  if (!token) {
-    setStatus("No MarketData.app API key saved yet — using manual entry + local Black-Scholes Greeks. Tap Data Key to connect.", "");
-    openMdModal();
-    return;
+async function fetchLegQuote(leg) {
+  const token = window.MarketDataLib ? window.MarketDataLib.getToken() : "";
+  const params = {
+    ticker: state.ticker,
+    expiration: leg.expiration,
+    strike: leg.strike,
+    side: leg.right,
+  };
+  if (token && window.MarketDataLib) {
+    try {
+      const q = await window.MarketDataLib.fetchOptionLeg({ ...params, token });
+      q.source = "marketdata";
+      q.sourceLabel = "MarketData.app";
+      state.lastFallbackNote = "";
+      return q;
+    } catch (err) {
+      if (!window.CboeBackupLib) throw err;
+      const q = await window.CboeBackupLib.fetchOptionLeg(params);
+      state.lastFallbackNote = "MarketData.app failed, used free backup";
+      return q;
+    }
   }
+  if (!window.CboeBackupLib) {
+    throw new Error("Free backup feed is not loaded.");
+  }
+  state.lastFallbackNote = "";
+  return window.CboeBackupLib.fetchOptionLeg(params);
+}
+
+function applyLegQuote(leg, q) {
+  if (q.underlyingPrice != null && q.underlyingPrice > 0) {
+    state.spot = q.underlyingPrice.toFixed(2);
+  }
+  if (q.mid != null) leg.entry = Number(q.mid.toFixed(2));
+  if (q.ivPct != null) leg.iv = q.ivPct.toFixed(2);
+  if (q.exactExpiration === false && q.expiration) leg.expiration = q.expiration;
+  if (q.exactStrike === false && q.strike != null) leg.strike = q.strike;
+  leg.quote = q;
+  state.lastFetchUpdatedMs = q.updatedMs || Date.now();
+  state.lastDataSource = q.source || "cboe";
+  if (q.creditsRemaining != null) state.lastCreditsRemaining = q.creditsRemaining;
+  else if (state.lastDataSource === "cboe") state.lastCreditsRemaining = null;
+}
+
+function quoteStatusSuffix(q) {
+  const bits = [];
+  if (q && q.exactExpiration === false && q.expiration) {
+    bits.push(`nearest listed expiration ${q.expiration} used`);
+  }
+  if (q && q.exactStrike === false && q.strike != null) {
+    bits.push(`nearest listed strike ${q.strike} used`);
+  }
+  return bits.length ? " " + bits.join("; ") + "." : "";
+}
+
+async function fetchSingleLeg(leg, btnEl) {
   const prevText = btnEl ? btnEl.textContent : "";
   if (btnEl) { btnEl.disabled = true; btnEl.textContent = "…"; }
   try {
     setStatus(`Fetching ${state.ticker.toUpperCase()} ${leg.expiration} ${leg.strike} ${leg.right}...`, "");
-    const q = await window.MarketDataLib.fetchOptionLeg({
-      token,
-      ticker: state.ticker,
-      expiration: leg.expiration,
-      strike: leg.strike,
-      side: leg.right,
-    });
-    if (q.underlyingPrice != null && q.underlyingPrice > 0) {
-      state.spot = q.underlyingPrice.toFixed(2);
-    }
-    if (q.mid != null) {
-      leg.entry = Number(q.mid.toFixed(2));
-    }
-    if (q.ivPct != null) {
-      leg.iv = q.ivPct.toFixed(2);
-    }
-    leg.quote = q;
-    state.lastFetchUpdatedMs = q.updatedMs || Date.now();
-    if (q.creditsRemaining != null) state.lastCreditsRemaining = q.creditsRemaining;
+    const q = await fetchLegQuote(leg);
+    applyLegQuote(leg, q);
     syncMarketInputs();
     renderLegsEditor();
     refreshComputed();
     updateMarketDataBanner();
-    setStatus(`Fetched ${q.optionSymbol || leg.strike}: Mid ${q.mid != null ? q.mid.toFixed(2) : "—"}, IV ${q.ivPct != null ? q.ivPct.toFixed(1) + "%" : "—"}.`, "ok");
+    setStatus(`Fetched ${q.optionSymbol || leg.strike} from ${q.sourceLabel || activeSourceLabel()}: Mid ${q.mid != null ? q.mid.toFixed(2) : "—"}, IV ${q.ivPct != null ? q.ivPct.toFixed(1) + "%" : "—"}.${quoteStatusSuffix(q)}`, "ok");
   } catch (err) {
     setStatus(err && err.message ? err.message : String(err), "err");
   } finally {
@@ -790,32 +840,18 @@ async function fetchSingleLeg(leg, btnEl) {
 }
 
 async function fetchAllLegs() {
-  if (!window.MarketDataLib) return;
-  const token = window.MarketDataLib.getToken();
-  if (!token) {
-    setStatus("No MarketData.app API key saved yet — tap Data Key to paste your free token.", "");
-    openMdModal();
-    return;
-  }
   const btn = document.getElementById("fetch-all-legs");
   if (btn) { btn.disabled = true; btn.textContent = "Fetching..."; }
   let okCount = 0;
   let lastErr = "";
+  let nearestNote = "";
+  const sources = new Set();
   for (const leg of state.legs) {
     try {
-      const q = await window.MarketDataLib.fetchOptionLeg({
-        token,
-        ticker: state.ticker,
-        expiration: leg.expiration,
-        strike: leg.strike,
-        side: leg.right,
-      });
-      if (q.underlyingPrice != null && q.underlyingPrice > 0) state.spot = q.underlyingPrice.toFixed(2);
-      if (q.mid != null) leg.entry = Number(q.mid.toFixed(2));
-      if (q.ivPct != null) leg.iv = q.ivPct.toFixed(2);
-      leg.quote = q;
-      state.lastFetchUpdatedMs = q.updatedMs || Date.now();
-      if (q.creditsRemaining != null) state.lastCreditsRemaining = q.creditsRemaining;
+      const q = await fetchLegQuote(leg);
+      applyLegQuote(leg, q);
+      sources.add(q.sourceLabel || activeSourceLabel());
+      if (q.exactStrike === false || q.exactExpiration === false) nearestNote = " Nearest listed expiration or strike used for at least one leg.";
       okCount++;
     } catch (err) {
       lastErr = err && err.message ? err.message : String(err);
@@ -826,10 +862,11 @@ async function fetchAllLegs() {
   renderLegsEditor();
   refreshComputed();
   updateMarketDataBanner();
+  const srcTxt = sources.size ? Array.from(sources).join(" + ") : activeSourceLabel();
   if (okCount === state.legs.length) {
-    setStatus(`Fetched all ${okCount} leg(s) from MarketData.app.`, "ok");
+    setStatus(`Fetched all ${okCount} leg(s) from ${srcTxt}.${nearestNote}`, "ok");
   } else if (okCount > 0) {
-    setStatus(`Fetched ${okCount}/${state.legs.length} legs. Last error: ${lastErr}`, "err");
+    setStatus(`Fetched ${okCount}/${state.legs.length} legs from ${srcTxt}. Last error: ${lastErr}`, "err");
   } else {
     setStatus(lastErr || "Fetch failed.", "err");
   }
@@ -874,7 +911,7 @@ function rightSelect(leg) {
 }
 
 function fetchLegBtn(leg) {
-  const b = el("button", { type: "button", class: "btn small", text: "Fetch", title: "Fetch live/delayed quote & Greeks from MarketData.app" });
+  const b = el("button", { type: "button", class: "btn small", text: "Fetch", title: "Fetch delayed quote & Greeks (CBOE free backup, or MarketData.app if a key is saved)" });
   b.addEventListener("click", () => fetchSingleLeg(leg, b));
   return b;
 }
@@ -1030,7 +1067,7 @@ function refreshComputed() {
   const gNote = document.getElementById("greeks-source-note");
   if (gNote) {
     gNote.textContent = model.greeks.hasLiveGreeks
-      ? "Showing MarketData.app Greeks where fetched (Rho via Black-Scholes). Shift IV to stress with Black-Scholes."
+      ? `Showing ${activeSourceLabel()} Greeks where fetched. Shift IV to stress with Black-Scholes.`
       : "Computed locally via European Black-Scholes.";
   }
 
@@ -1072,6 +1109,7 @@ function applyPreset(id) {
   state.ivShift = "0";
   state.hoverIdx = null;
   state.lastFetchUpdatedMs = null;
+  state.lastDataSource = null;
   setStatus("", "");
   syncMarketInputs();
   renderLegsEditor();
@@ -1132,6 +1170,7 @@ function loadBookObject(parsed) {
     quote: null,
   }));
   state.lastFetchUpdatedMs = null;
+  state.lastDataSource = null;
   syncMarketInputs();
   renderLegsEditor();
   refreshComputed();
